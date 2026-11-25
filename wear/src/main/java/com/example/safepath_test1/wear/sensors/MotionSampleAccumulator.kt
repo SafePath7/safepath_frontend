@@ -1,6 +1,6 @@
 package com.example.safepath_test1.wear.sensors
 
-/** 두 센서의 최신 측정값. timestamp는 폰에서 쓰는 실제 시각(밀리초)이다. */
+/** 두 센서의 최신 측정값. timestamp는 센서가 측정한 실제 시각(Unix epoch 밀리초)이다. */
 internal data class MotionData(
     val accelX: Float,
     val accelY: Float,

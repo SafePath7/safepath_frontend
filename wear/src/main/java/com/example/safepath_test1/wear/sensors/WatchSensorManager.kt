@@ -54,7 +54,7 @@ internal class WatchSensorManager(context: Context) {
                                 event.values[1],
                                 event.values[2],
                                 event.timestamp,
-                                System.currentTimeMillis(),
+                                sensorEventEpochMs(event.timestamp),
                             )
                         Sensor.TYPE_GYROSCOPE ->
                             accumulator.updateRotation(
@@ -62,7 +62,7 @@ internal class WatchSensorManager(context: Context) {
                                 event.values[1],
                                 event.values[2],
                                 event.timestamp,
-                                System.currentTimeMillis(),
+                                sensorEventEpochMs(event.timestamp),
                             )
                         else -> return
                     } ?: return
