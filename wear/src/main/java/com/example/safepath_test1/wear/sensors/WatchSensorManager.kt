@@ -12,8 +12,14 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 private const val TAG = "WatchSensorManager"
 
-/** [MOTION_RATE_HZ](20Hz, 샘플당 50ms)로 읽는다. AI 동작 모델이 기대하는 측정 속도와 같다. */
-private const val SAMPLING_PERIOD_US = 1_000_000 / MOTION_RATE_HZ
+/**
+ * 센서에 요청하는 읽기 간격(10ms, 100Hz). 남기는 샘플은 [MOTION_RATE_HZ](20Hz, 50ms 박자)다.
+ *
+ * 50ms로 요청했더니 실기기(Galaxy Watch 5)는 약 40ms마다 값을 줘서, 50ms 박자마다 "그 뒤 첫 값"을 고르면
+ * 측정 시각 간격이 40·40·40·80ms로 들쭉날쭉했다(10초 녹화에서 40ms 154번, 80ms 43번).
+ * 10ms마다 읽으면 고른 값이 박자에서 10ms 안이라 간격이 50ms ± 10ms로 고르다.
+ */
+private const val SAMPLING_PERIOD_US = 10_000
 
 /**
  * 워치에 내장된 가속도계와 자이로스코프를 읽는다.
@@ -24,7 +30,7 @@ private const val SAMPLING_PERIOD_US = 1_000_000 / MOTION_RATE_HZ
  * 샘플은 센서 콜백 안에서 바로 [MotionBatcher]에 넣어 묶는다. 최신 값 하나만 들고 있는 StateFlow로 넘기면
  * 받는 쪽이 늦을 때 중간 샘플이 덮어써져 빠지기 때문이다.
  *
- * 동작 분석에 충분한 해상도를 위해 예전 기본값(약 5Hz)이 아니라 20Hz(SAMPLING_PERIOD_US)로 고정해 읽는다.
+ * 센서는 100Hz(SAMPLING_PERIOD_US)로 읽고, MotionSampleAccumulator가 그중 20Hz 박자의 값만 남긴다.
  * 이 속도에는 실행 중 권한이 필요 없다. HIGH_SAMPLING_RATE_SENSORS는 Android 12+에서 200Hz를 넘을 때만 필요하다.
  */
 internal class WatchSensorManager(context: Context) {
