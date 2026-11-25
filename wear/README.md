@@ -48,7 +48,16 @@ DataClient는 내용이 같은 DataItem을 다시 보내지 않으므로, 보낼
 
 움직임은 워치가 20Hz로 읽어 1초씩 묶어 보낸다(`MotionBatcher`, 초당 한 번 전송).
 폰은 최근 움직임을 `recentMotion`에 쌓아 두고, AI 분석 요청 때 음성 3초 창과 같은 구간을 꺼내 쓴다.
-시각은 모두 Unix epoch 밀리초라 음성의 `capturedAt`과 바로 비교할 수 있다.
+샘플 시각(`t_ms`)은 받은 시각이 아니라 센서가 측정한 시각을 Unix epoch 밀리초로 바꾼 값이다(`sensorEventEpochMs`).
+워치가 잠깐 멈췄다가 값을 몰아 받아도 시각이 겹치지 않고, 음성의 `capturedAt`과 바로 비교할 수 있다.
+AI 분석 요청에는 `aiMotionJson`으로 만든 motion 필드를 넣는다(AI 담당과 정한 형식).
+
+```json
+{"rate_hz": 20, "source": "watch", "samples": [[t_ms, ax, ay, az, gx, gy, gz], ...]}
+```
+
+가속도는 중력을 포함한 m/s², 자이로는 rad/s다. 워치가 연결되지 않았을 때는 폰 센서로 같은 형식에 `"source": "phone"`을 쓴다(예정).
+
 "보냈다" 로그는 워치나 폰의 Data Layer에 넣었다는 뜻이지 상대에게 도착했다는 뜻이 아니다.
 
 ## 위험상황 흐름
