@@ -1,0 +1,105 @@
+package com.example.safepath_test1.api
+
+import android.content.Context
+import com.example.safepath_test1.R
+import com.google.firebase.auth.FirebaseAuth
+import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.tasks.await
+import okhttp3.MediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import retrofit2.http.Header
+import retrofit2.http.Multipart
+import retrofit2.http.POST
+import retrofit2.http.Part
+
+/**
+ * AI 서버 POST /api/ai/analyze 응답 중 폰이 쓰는 값(AI 저장소 docs/api/README.md).
+ * [eventId]가 있으면 AI 서버가 백엔드에 위험 이벤트(PENDING)를 이미 만들었거나 대기 중인 이벤트에 묶은 것이다.
+ */
+internal data class AiAnalyzeResult(
+    @SerializedName("seq") val seq: Long?,
+    @SerializedName("captured_at") val capturedAt: Long?,
+    @SerializedName("event_id") val eventId: Long?,
+    @SerializedName("event_status") val eventStatus: String?,
+    @SerializedName("risk_score") val riskScore: Double?,
+    @SerializedName("risk_type") val riskType: String?,
+    @SerializedName("is_danger") val isDanger: Boolean?,
+    @SerializedName("processing_ms") val processingMs: Long?,
+)
+
+/** 폰의 마지막 위치. AI 서버는 위험 이벤트의 근거 데이터로만 쓴다. */
+internal data class AiLocation(
+    val lat: Double,
+    val lng: Double,
+    val accuracyM: Float?,
+    val at: Long,
+)
+
+/** /api/ai/analyze 한 번에 보내는 값. 음성 3초와 같은 구간의 움직임·위치를 함께 보낸다. */
+internal class AiAnalyzeRequest(
+    val wav: ByteArray,
+    val sessionId: String,
+    val seq: Long,
+    val capturedAt: Long,
+    val motionJson: String?,
+    val location: AiLocation?,
+)
+
+internal interface AiApi {
+    // null인 Part는 요청에서 빠진다. 선택 필드(motion, 위치)는 없을 때 null로 넘긴다.
+    @Multipart
+    @POST("api/ai/analyze")
+    suspend fun analyze(
+        @Header("Authorization") auth: String,
+        @Part file: MultipartBody.Part,
+        @Part("session_id") sessionId: RequestBody,
+        @Part("seq") seq: RequestBody,
+        @Part("captured_at") capturedAt: RequestBody,
+        @Part("motion") motion: RequestBody?,
+        @Part("lat") lat: RequestBody?,
+        @Part("lng") lng: RequestBody?,
+        @Part("accuracy_m") accuracyM: RequestBody?,
+        @Part("location_at") locationAt: RequestBody?,
+    ): AiAnalyzeResult
+}
+
+/**
+ * AI 위험 분석 서버를 부른다. 백엔드와 같은 Firebase ID 토큰을 붙이고, AI 서버는 이 토큰을 그대로 백엔드에 넘긴다.
+ *
+ * 토큰은 AuthenticatedBackend.request를 쓰지 않고 여기서 직접 받는다. request는 401이면 로그아웃하는데,
+ * AI 서버의 401은 로그인 문제가 아니라 AI 서버 키(AI_API_KEY) 설정 문제라서 사용자를 로그아웃시키면 안 된다.
+ */
+internal class AiRepository(context: Context) {
+    private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 10)
+    private val api: AiApi by lazy {
+        backend.createApi(AiApi::class.java, R.string.safepath_ai_base_url)
+    }
+
+    suspend fun analyze(request: AiAnalyzeRequest): AiAnalyzeResult {
+        val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
+        val token = user.getIdToken(false).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
+        val file =
+            MultipartBody.Part.createFormData(
+                "file",
+                "voice_${request.capturedAt}.wav",
+                RequestBody.create(MediaType.parse("audio/wav"), request.wav),
+            )
+        val location = request.location
+        return api.analyze(
+            auth = "Bearer $token",
+            file = file,
+            sessionId = text(request.sessionId),
+            seq = text(request.seq.toString()),
+            capturedAt = text(request.capturedAt.toString()),
+            motion = request.motionJson?.let(::text),
+            lat = location?.let { text(it.lat.toString()) },
+            lng = location?.let { text(it.lng.toString()) },
+            accuracyM = location?.accuracyM?.let { text(it.toString()) },
+            locationAt = location?.let { text(it.at.toString()) },
+        )
+    }
+
+    private fun text(value: String): RequestBody =
+        RequestBody.create(MediaType.parse("text/plain"), value)
+}
