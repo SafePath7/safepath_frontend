@@ -26,7 +26,7 @@ private var lastArrivalAt = 0L
  *
  * 워치는 16kHz 모노 소리를 1초 단위로 AAC 압축해서 보낸다. 여기서 원본 소리(PCM)로 풀고, 조각을 이어 붙여
  * "최근 3초"를 만들고 WAV로 바꾼다. 밀려서 늦게 온 조각은 버린다(VoiceChunkGate).
- * AI 서버로 보내는 부분은 아직 없다(백엔드 주소가 정해지면 [handleChunk] 끝에 붙인다). 그때까지는
+ * 3초가 다 모인 창은 같은 구간의 움직임과 함께 AI 서버로 보낸다(WearAiUploader, 귀가 세션 중에만).
  * 도착 간격과 빠진 조각을 로그로 남기고, 디버그 빌드에서만 테스트용 WAV 파일을 저장한다(VoiceDebugRecorder).
  */
 class WearVoiceRelayService : WearableListenerService() {
@@ -91,6 +91,9 @@ class WearVoiceRelayService : WearableListenerService() {
                 "watch->phone delay=${receivedAt - capturedAt}ms",
         )
         VoiceDebugRecorder.save(this, wav, capturedAt)
-        // TODO(서버 연동): 여기서 wav를 AI 서버로 보낸다.
+        // AI 명세는 최근 3초 창이다. 녹음을 막 시작해 3초가 안 모인 창과 순번이 없는 조각은 보내지 않는다.
+        if (seq >= 0 && window.size >= VOICE_BYTES_PER_SECOND * 3) {
+            WearAiUploader.submit(this, wav, seq, capturedAt)
+        }
     }
 }
