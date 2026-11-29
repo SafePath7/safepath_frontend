@@ -7,7 +7,9 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.WearableListenerService
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "WearVoiceRelayService"
 
@@ -16,7 +18,7 @@ private const val TAG = "WearVoiceRelayService"
 private val voiceWindow = VoiceWindowBuffer()
 private val voiceGate = VoiceChunkGate()
 private val voiceDecoder = VoiceAacDecoder()
-private val voiceExecutor = Executors.newSingleThreadExecutor()
+private val voiceExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(3), ThreadPoolExecutor.DiscardOldestPolicy())
 private var lastArrivalAt = 0L
 
 /**

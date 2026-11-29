@@ -85,6 +85,34 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val sessions = remember(context) { context.getSharedPreferences("backend_sessions", android.content.Context.MODE_PRIVATE) }
     var sessionId by remember(uid) { mutableStateOf(uid?.let { sessions.getString(it, null) }) }
     var sessionRoute by remember(uid) { mutableStateOf<com.example.safepath_test1.api.SelectedRouteBody?>(null) }
+    val question by com.example.safepath_test1.session.deviationQuestion.collectAsState()
+    question?.takeIf { it.uid == uid && it.session == sessionId }?.let { notice ->
+        var sending by remember(notice) { mutableStateOf(false) }
+        val answerScope = rememberCoroutineScope()
+        fun answer(value: String) {
+            if (sending) return
+            sending = true
+            answerScope.launch {
+                try {
+                    backendRepository.answerDeviation(notice.session, notice.id, value)
+                    if (value == "YES") {
+                        val route = backendRepository.sessionStatus(notice.session).selectedRoute
+                        sessionRoute = route
+                    }
+                    com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (e is retrofit2.HttpException && e.code() in listOf(403, 404, 409))
+                        com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
+                    android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show()
+                } finally { sending = false }
+            }
+        }
+        AlertDialog(onDismissRequest = {}, title = { Text("경로를 다시 찾을까요?") },
+            text = { Text("선택한 경로에서 벗어났습니다.") },
+            confirmButton = { TextButton(enabled = !sending, onClick = { answer("YES") }) { Text("재탐색") } },
+            dismissButton = { TextButton(enabled = !sending, onClick = { answer("NO") }) { Text("기존 경로 유지") } })
+    }
     fun startLocationSharing(userId: String, channel: String) {
         val intent = android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java)
             .putExtra("uid", userId).putExtra("channel", channel)
@@ -122,6 +150,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     sessions.edit().remove(uid).remove("$uid.channel").apply()
                     context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                     sessionId = null; JourneyEndAuth.clear()
+                    android.widget.Toast.makeText(context, "서버에 활성 귀가 세션이 없어 복구할 수 없습니다.", android.widget.Toast.LENGTH_LONG).show()
                 }
                 else android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) { throw e }

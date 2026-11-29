@@ -42,7 +42,19 @@ class AccountRepository(context: Context) {
     suspend fun withdraw() = backend.request { api.withdraw(it) }
 }
 
-fun accountErrorMessage(error: Throwable): String = when ((error as? HttpException)?.code()) {
+fun accountErrorMessage(error: Throwable): String {
+    if (error is kotlinx.coroutines.CancellationException) throw error
+    val response = (error as? HttpException)?.response()
+    val code = response?.errorBody()?.let { body ->
+        runCatching { org.json.JSONObject(body.source().let { source -> source.request(4097); require(source.buffer().size() <= 4096); source.buffer().clone().readUtf8() }).optString("code") }.getOrNull()
+    }
+    when (code) {
+        "SESSION_NOT_FOUND" -> return "활성 귀가 세션을 찾을 수 없습니다."
+        "ACTIVE_SESSION_CONFLICT" -> return "이미 진행 중인 귀가가 있습니다."
+        "GUARDIAN_SELECTION_DENIED" -> return "선택한 보호자의 연결 상태와 위치 권한을 확인해 주세요."
+        "USER_NOT_REGISTERED" -> return "회원 등록 상태와 접근 권한을 확인해 주세요."
+    }
+    return when (response?.code() ?: 0) {
     400 -> "입력한 정보를 확인해 주세요."
     401 -> "로그인이 만료되었습니다. 다시 로그인해 주세요."
     403 -> "이 작업을 수행할 권한이 없습니다."
@@ -52,6 +64,7 @@ fun accountErrorMessage(error: Throwable): String = when ((error as? HttpExcepti
     429 -> "요청이 많아요. 잠시 후 다시 시도해 주세요."
     422 -> "Google 계정의 이메일과 인증된 전화번호 연결 상태를 확인해 주세요."
     503 -> "서버에서 이 기능을 아직 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."
+    in 500..599 -> "서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
     else -> when (error) {
         is IllegalArgumentException, is IllegalStateException -> error.message ?: "서버 설정을 확인해 주세요."
         is java.net.UnknownHostException -> "인터넷이나 서버 연결을 확인해 주세요."
@@ -59,4 +72,5 @@ fun accountErrorMessage(error: Throwable): String = when ((error as? HttpExcepti
         is java.io.IOException -> "연결이 끊겼어요. 네트워크를 확인하고 다시 시도해 주세요."
         else -> "서버에 연결하지 못했습니다. 네트워크와 서버 주소를 확인해 주세요."
     }
+}
 }

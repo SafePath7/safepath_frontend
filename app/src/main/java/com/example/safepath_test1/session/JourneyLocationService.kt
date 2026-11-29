@@ -38,6 +38,9 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
+internal data class DeviationQuestion(val uid: String, val session: String, val id: String)
+internal val deviationQuestion = kotlinx.coroutines.flow.MutableStateFlow<DeviationQuestion?>(null)
+
 class JourneyLocationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
@@ -49,6 +52,9 @@ class JourneyLocationService : Service() {
     private var latest: Location? = null
     private lateinit var pendingLocations: LocationQueue
     private var inFlight: Long? = null
+    private var retryDelayMillis = 1_000L
+    private var sender: Job? = null
+    private var inFlightTimestamp: Long? = null
     private var sentAt = 0L
     private lateinit var locations: LocationManager
     private val listener = LocationListener { location ->
@@ -77,6 +83,9 @@ class JourneyLocationService : Service() {
         if (ownerUid == uid && channelId == channel) return START_NOT_STICKY
         socket?.cancel()
         retry?.cancel()
+        sender?.cancel()
+        latest = null
+        retryDelayMillis = 1_000L
         ownerUid = uid
         channelId = channel
         subscribed = false
@@ -90,7 +99,7 @@ class JourneyLocationService : Service() {
             }
         }
         connect()
-        scope.launch {
+        sender = scope.launch {
             var lastStoredAt = 0L
             while (channelId == channel && ownerUid == uid) {
                 delay(500)
@@ -119,6 +128,7 @@ class JourneyLocationService : Service() {
                         .put("capturedAt", stamp)
                     queued.accuracy?.let { body.put("accuracyMeters", it) }
                     if (socket?.send("SEND\ndestination:/app/connections/$channel/locations\ncontent-type:application/json\nreceipt:location-${queued.id}\n\n$body\u0000") == true) {
+                        inFlightTimestamp = queued.capturedAt
                         inFlight = queued.id
                         sentAt = System.currentTimeMillis()
                     }
@@ -136,7 +146,7 @@ class JourneyLocationService : Service() {
             try {
                 val user = FirebaseAuth.getInstance().currentUser
                 check(user?.uid == uid)
-                val token = user.getIdToken(false).await().token ?: error("Missing token")
+                val token = user.getIdToken(retryDelayMillis > 1_000L).await().token ?: error("Missing token")
                 val base = com.example.safepath_test1.api.checkedAccountBaseUrl(
                     getString(R.string.safepath_api_base_url), com.example.safepath_test1.BuildConfig.DEBUG
                 ).trimEnd('/')
@@ -152,21 +162,31 @@ class JourneyLocationService : Service() {
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         if (text.startsWith("CONNECTED\n")) {
+                            webSocket.send("SUBSCRIBE\nid:deviation\ndestination:/topic/connections/$channel/route-deviation\n\n\u0000")
                             webSocket.send("SUBSCRIBE\nid:location\ndestination:/topic/connections/$channel/locations\nreceipt:joined\n\n\u0000")
-                        } else if (text.startsWith("RECEIPT\n") && text.contains("receipt-id:joined")) {
                             scope.launch {
                                 if (socket === webSocket) {
+                                    retryDelayMillis = 1_000L
                                     subscribed = true
                                     getSystemService(NotificationManager::class.java).notify(4301, notification("위치 서버 연결됨"))
                                 }
                             }
-                        } else if (text.startsWith("RECEIPT\n")) {
-                            val receipt = text.lineSequence().firstOrNull { it.startsWith("receipt-id:location-") }
-                                ?.substringAfter("receipt-id:location-")?.trim()?.toLongOrNull()
+                        } else if (text.startsWith("MESSAGE\n")) {
+                            val data = runCatching { JSONObject(text.substringAfter("\n\n").trimEnd('\u0000')) }.getOrNull() ?: return
                             scope.launch {
-                                if (socket === webSocket && receipt != null && receipt == inFlight) {
-                                    pendingLocations.remove(uid, channel, receipt)
-                                    inFlight = null
+                                if (socket !== webSocket || ownerUid != uid) return@launch
+                                if (text.lineSequence().takeWhile { it.isNotEmpty() }.contains("subscription:deviation")) {
+                                    val session = data.optString("sessionId")
+                                    val question = data.optString("questionId")
+                                    if (runCatching { java.util.UUID.fromString(question) }.isSuccess)
+                                        deviationQuestion.value = DeviationQuestion(uid, session, question)
+                                } else {
+                                    val instant = parseCapturedAt(data.optString("capturedAt"))
+                                    val id = inFlight
+                                    if (id != null && instant != null && instant == inFlightTimestamp) {
+                                        pendingLocations.remove(uid, channel, id)
+                                        inFlight = null
+                                    }
                                 }
                             }
                         } else if (text.startsWith("ERROR\n")) {
@@ -195,7 +215,9 @@ class JourneyLocationService : Service() {
     }
 
     private fun scheduleRetry() {
-        retry = scope.launch { delay(5_000); connect() }
+        val waitMillis = retryDelayMillis
+        retryDelayMillis = (waitMillis * 2).coerceAtMost(60_000L)
+        retry = scope.launch { delay(waitMillis); connect() }
     }
 
     private fun notification(status: String): Notification {
@@ -210,6 +232,7 @@ class JourneyLocationService : Service() {
     private fun stopAndReturn(): Int { stopSelf(); return START_NOT_STICKY }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
+        deviationQuestion.value = null
         channelId = null
         ownerUid = null
         subscribed = false
@@ -223,3 +246,14 @@ class JourneyLocationService : Service() {
         super.onDestroy()
     }
 }
+
+internal fun parseCapturedAt(value: String): Long? = runCatching {
+    require(value.endsWith("Z"))
+    val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+        isLenient = false
+    }.parse(value.take(19)) ?: return null
+    val fraction = value.removeSuffix("Z").substringAfter('.', "")
+    require(fraction.length <= 9 && fraction.all(Char::isDigit))
+    date.time + fraction.take(3).padEnd(3, '0').toLong()
+}.getOrNull()

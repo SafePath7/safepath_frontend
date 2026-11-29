@@ -23,12 +23,24 @@ internal class LocationQueue(context: Context) : SQLiteOpenHelper(context, "jour
             if (location.hasAccuracy()) put("accuracy", location.accuracy.toDouble()) else putNull("accuracy")
             put("captured_at", location.time)
         }
-        writableDatabase.insertOrThrow("pending", null, values)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val args = arrayOf(uid, channel, location.time.toString())
+            val exists = db.rawQuery("SELECT 1 FROM pending WHERE uid=? AND channel=? AND captured_at=? LIMIT 1", args).use { it.moveToFirst() }
+            if (!exists) {
+                db.insertOrThrow("pending", null, values)
+                db.execSQL("DELETE FROM pending WHERE id IN (SELECT id FROM pending WHERE uid=? AND channel=? ORDER BY captured_at DESC, id DESC LIMIT -1 OFFSET 360)", arrayOf(uid, channel))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun first(uid: String, channel: String): QueuedLocation? =
         readableDatabase.query("pending", arrayOf("id", "latitude", "longitude", "accuracy", "captured_at"),
-            "uid=? AND channel=?", arrayOf(uid, channel), null, null, "id ASC", "1").use {
+            "uid=? AND channel=?", arrayOf(uid, channel), null, null, "captured_at ASC, id ASC", "1").use {
             if (!it.moveToFirst()) null else QueuedLocation(it.getLong(0), it.getDouble(1), it.getDouble(2), if (it.isNull(3)) null else it.getDouble(3), it.getLong(4))
         }
 

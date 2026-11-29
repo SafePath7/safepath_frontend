@@ -251,8 +251,22 @@ fun HomeScreen(
             else -> "#5FA8D3"
         }
 
+    val sessionLine = remember(sessionRoute) {
+        sessionRoute?.let { route ->
+            val points = org.json.JSONArray()
+            route.coordinates.forEach { points.put(org.json.JSONArray().put(it.longitude).put(it.latitude)) }
+            org.json.JSONObject().put("type", "LineString").put("coordinates", points).toString()
+        }
+    }
     // 사용자가 선택한 경로 탭을 워치와 동기화하고, 결과 조회 후 탭을 바꾸거나 현재 위치가 갱신되면 다시 전송한다.
-    LaunchedEffect(multiRouteResult, activeRoute, routeType, currentLocation) {
+    LaunchedEffect(multiRouteResult, activeRoute, routeType, currentLocation, sessionRoute, stage) {
+        if (stage == "navigation" && sessionRoute != null) {
+            com.example.safepath_test1.wear.WearMessenger.sendRouteFound(
+                context, sessionRoute.type, sessionRoute.destinationName, sessionRoute.distanceMeters,
+                sessionLine, sessionRoute.coordinates.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) }, currentLocation
+            )
+            return@LaunchedEffect
+        }
         if (multiRouteResult == null) return@LaunchedEffect
         val selectedType = RouteType.valueOf(routeType)
         val route = activeRoute
@@ -317,11 +331,7 @@ fun HomeScreen(
                 if (success) failedFacilities.remove(type) else failedFacilities[type] = true
             },
             destinationPoint = if (stage == "navigation") sessionRoute?.coordinates?.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) } else destinationPoint,
-            routeLineGeoJson = if (stage == "navigation") sessionRoute?.let { route ->
-                val points = org.json.JSONArray()
-                route.coordinates.forEach { points.put(org.json.JSONArray().put(it.longitude).put(it.latitude)) }
-                org.json.JSONObject().put("type", "LineString").put("coordinates", points).toString()
-            } ?: selectedTestRoute else activeRoute?.geoJsonLineString,
+            routeLineGeoJson = if (stage == "navigation") sessionLine ?: selectedTestRoute else activeRoute?.geoJsonLineString,
             routeLineColor = activeRouteColor,
             alternativeRouteLines =
                 if (stage == "routes")

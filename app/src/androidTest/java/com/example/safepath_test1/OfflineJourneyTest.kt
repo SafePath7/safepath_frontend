@@ -11,6 +11,24 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class OfflineJourneyTest {
+    @Test fun queueKeepsNewestDistinctTimesInCaptureOrder() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uid = UUID.randomUUID().toString()
+        LocationQueue(context).use { queue ->
+            try {
+                for (time in 361 downTo 1) repeat(2) {
+                    queue.add(uid, "queue", Location("test").apply { this.time = time.toLong() })
+                }
+                for (time in 2..361) {
+                    val row = requireNotNull(queue.first(uid, "queue"))
+                    assertEquals(time.toLong(), row.capturedAt)
+                    queue.remove(uid, "queue", row.id)
+                }
+                assertNull(queue.first(uid, "queue"))
+            } finally { queue.clear(uid, "queue") }
+        }
+    }
+
     @Test fun pendingLocationSurvivesReopenAndOnlyItsOwnerCanAcknowledge() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val user = UUID.randomUUID().toString()

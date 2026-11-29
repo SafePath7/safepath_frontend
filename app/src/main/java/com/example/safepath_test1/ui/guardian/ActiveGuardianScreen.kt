@@ -73,7 +73,7 @@ fun ActiveGuardianScreen(modifier: Modifier = Modifier) {
             }
             rows = active.distinctBy { it.id }.sortedGuardianSessions()
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = accountErrorMessage(e) }
+        catch (e: Exception) { rows = emptyList(); selectedId = null; error = accountErrorMessage(e) }
         finally { loading = false }
     }
     // 서버의 목록 응답에는 상태가 없으므로 각 채널의 최신 상태를 구독한다.
@@ -96,6 +96,12 @@ fun ActiveGuardianScreen(modifier: Modifier = Modifier) {
                             }
                         } catch (e: CancellationException) {
                             throw e
+                        } catch (e: retrofit2.HttpException) {
+                            if (e.code() in listOf(403, 404, 410)) {
+                                rows = rows.filterNot { it.id == id }
+                                if (selectedId == id) selectedId = null
+                                return@launch
+                            }
                         } catch (_: Exception) {
                             rows = rows.map { if (it.id == id) it.copy(status = null) else it }.sortedGuardianSessions()
                         }

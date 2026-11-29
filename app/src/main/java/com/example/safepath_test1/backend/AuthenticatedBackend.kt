@@ -19,6 +19,8 @@ internal class AuthenticatedBackend(context: Context, private val readTimeoutSec
     fun <T> createApi(type: Class<T>): T {
         val url = checkedAccountBaseUrl(applicationContext.getString(R.string.safepath_api_base_url), BuildConfig.DEBUG)
         val client = OkHttpClient.Builder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .build()
@@ -29,10 +31,14 @@ internal class AuthenticatedBackend(context: Context, private val readTimeoutSec
     suspend fun <T> request(forceRefresh: Boolean = false, block: suspend (String) -> T): T {
         val user = auth.currentUser ?: error("로그인이 필요합니다.")
         val uid = user.uid
-        val token = user.getIdToken(forceRefresh).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
-        check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+        fun checkAccount() = check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
         val result = try {
-            block("Bearer $token")
+            retryUnauthorized(forceRefresh) { refresh ->
+                checkAccount()
+                val token = user.getIdToken(refresh).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
+                checkAccount()
+                block("Bearer $token")
+            }
         } catch (error: HttpException) {
             if (error.code() == 401 && auth.currentUser?.uid == uid) auth.signOut()
             throw error
@@ -41,3 +47,11 @@ internal class AuthenticatedBackend(context: Context, private val readTimeoutSec
         return result
     }
 }
+
+internal suspend fun <T> retryUnauthorized(forceRefresh: Boolean, attempt: suspend (Boolean) -> T): T =
+    try {
+        attempt(forceRefresh)
+    } catch (error: HttpException) {
+        if (error.code() != 401) throw error
+        attempt(true)
+    }

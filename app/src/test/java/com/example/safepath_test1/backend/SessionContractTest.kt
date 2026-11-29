@@ -6,6 +6,13 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SessionContractTest {
+    @Test fun locationEchoUsesServerInstantPrecision() {
+        assertEquals(0L, com.example.safepath_test1.session.parseCapturedAt("1970-01-01T00:00:00Z"))
+        assertEquals(123L, com.example.safepath_test1.session.parseCapturedAt("1970-01-01T00:00:00.123456Z"))
+        assertEquals(null, com.example.safepath_test1.session.parseCapturedAt("invalid"))
+
+    }
+
     @Test fun routeTypesMatchBackendContract() {
         assertEquals("SAFEST", serverRouteType("Safe"))
         assertEquals("FASTEST", serverRouteType("Shortest"))

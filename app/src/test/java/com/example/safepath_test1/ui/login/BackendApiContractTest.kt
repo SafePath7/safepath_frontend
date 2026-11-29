@@ -13,6 +13,23 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody
 
 class BackendApiContractTest {
+    @Test fun refreshesOnceOnlyForUnauthorized() = runBlocking {
+        for (code in listOf(401, 403, 409, 429, 500)) {
+            val calls = mutableListOf<Boolean>()
+            val error = retrofit2.HttpException(retrofit2.Response.error<Unit>(code, okhttp3.ResponseBody.create(null, "")))
+            try {
+                com.example.safepath_test1.api.retryUnauthorized<Unit>(false) {
+                    calls.add(it)
+                    throw error
+                }
+                org.junit.Assert.fail("Expected HTTP error")
+            } catch (actual: retrofit2.HttpException) {
+                assertEquals(code, actual.code())
+            }
+            assertEquals(if (code == 401) listOf(false, true) else listOf(false), calls)
+        }
+    }
+
     @Test fun adminRequestsMatchBackendContract() = runBlocking {
         val requests = mutableListOf<List<String>>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

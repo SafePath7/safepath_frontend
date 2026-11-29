@@ -47,7 +47,16 @@ data class RiskEventStatusRequest(val status: String)
 data class RiskEventResult(val id: Long, val sessionId: String, val eventType: String, val description: String, val status: String, val detectedAt: String)
 data class RiskMedia(val id: Long, val eventId: Long, val mediaType: String, val fileName: String?, val uploadedAt: String)
 
+data class VoiceProfileStatus(val registered: Boolean)
+data class DeviationAnswerBody(val questionId: String, val answer: String)
+
 interface BackendApi {
+    @GET("api/voice-profiles/me") suspend fun voiceProfile(@Header("Authorization") auth: String): VoiceProfileStatus
+    @DELETE("api/voice-profiles/me") suspend fun deleteVoiceProfile(@Header("Authorization") auth: String)
+
+    @POST("api/safe-return/sessions/{id}/route-deviation-responses")
+    suspend fun answerDeviation(@Header("Authorization") auth: String, @Path("id") session: String, @Body answer: DeviationAnswerBody)
+
     @GET("api/guardian-registrations") suspend fun guardians(@Header("Authorization") auth: String): List<GuardianRegistration>
     @POST("api/guardian-registrations") suspend fun requestGuardian(@Header("Authorization") auth: String, @Body body: GuardianRequest): GuardianRegistration
     @PATCH("api/guardian-registrations/{id}/{action}") suspend fun respond(@Header("Authorization") auth: String, @Path("id") id: Long, @Path("action") action: String): GuardianRegistration
@@ -74,6 +83,9 @@ interface BackendApi {
 class BackendRepository(context: Context) {
     private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 15)
     private val api: BackendApi by lazy { backend.createApi(BackendApi::class.java) }
+    suspend fun answerDeviation(session: String, question: String, answer: String) = backend.request { api.answerDeviation(it, session, DeviationAnswerBody(question, answer)) }
+    suspend fun voiceProfile() = backend.request { api.voiceProfile(it) }
+    suspend fun deleteVoiceProfile() = backend.request { api.deleteVoiceProfile(it) }
     suspend fun guardians() = backend.request { api.guardians(it) }
     suspend fun requestGuardian(id: Long) = backend.request { api.requestGuardian(it, GuardianRequest(id)) }
     suspend fun respond(id: Long, action: String) = backend.request { api.respond(it, id, action) }

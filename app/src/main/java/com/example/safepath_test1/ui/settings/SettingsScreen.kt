@@ -1,5 +1,6 @@
 package com.example.safepath_test1.ui.settings
 
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -126,6 +127,7 @@ fun SettingsScreen(
                     )
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppBorder)
+                VoiceProfileSettings()
                 SettingsLinkRow("마이크 권한", "위험 음성·음향 감지에 사용") {
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
                 }
@@ -150,7 +152,7 @@ fun SettingsScreen(
             title = { Text("데이터 이용 안내") },
             text = {
                 Text(
-                    "기존 보호자와 설정 정보는 이 기기에 저장됩니다. 친구 요청을 보내면 이름·연락처·요청 상태가 Firebase 서버에서 처리되고 카카오톡에서 직접 선택한 대상에게 요청 링크를 공유합니다. 링크 수락 시 Google 계정으로 로그인하며 연결된 친구 목록은 서버에 저장됩니다. 장소 검색어와 중심 좌표는 Kakao에, 출발지·도착지 좌표는 Mapbox에 전송됩니다. Google 로그인 시 계정 인증 정보는 Google과 Firebase에서 처리됩니다. 위치 공유는 사용자가 공유 화면에서 앱과 대상을 선택한 경우에만 실행됩니다."
+                    "기존 보호자와 설정 정보는 이 기기에 저장됩니다. 친구 요청을 보내면 이름·연락처·요청 상태가 Firebase 서버에서 처리되고 카카오톡에서 직접 선택한 대상에게 요청 링크를 공유합니다. 링크 수락 시 Google 계정으로 로그인하며 연결된 친구 목록은 서버에 저장됩니다. 장소 검색어와 중심 좌표는 Kakao에, 출발지·도착지 좌표는 Mapbox에 전송됩니다. Google 로그인 시 계정 인증 정보는 Google과 Firebase에서 처리됩니다. 안전귀가 중에는 위치가 서버로 전송되며 위치 조회 권한이 있는 선택된 보호자가 볼 수 있습니다. 공유 시트로 보내는 위치는 사용자가 직접 대상을 선택합니다."
                 )
             },
             confirmButton = { TextButton(onClick = { showDataUsage = false }) { Text("확인") } },
@@ -215,4 +217,38 @@ private fun SettingsLinkRow(title: String, value: String, onClick: (() -> Unit)?
             )
         }
     }
+}
+
+@Composable
+private fun VoiceProfileSettings() {
+    val context = LocalContext.current
+    val repo = remember(context) { com.example.safepath_test1.api.BackendRepository(context) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var registered by remember { mutableStateOf<Boolean?>(null) }
+    var dialog by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun request(delete: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                if (delete) repo.deleteVoiceProfile()
+                registered = repo.voiceProfile().registered
+                message = null
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { registered = null; message = com.example.safepath_test1.api.accountErrorMessage(e) }
+            finally { busy = false }
+        }
+    }
+    SettingsLinkRow("내 음성 프로필", when {
+        busy -> "처리 중"
+        registered == true -> "등록됨 · 삭제"
+        registered == false -> "미등록 · 다시 조회"
+        else -> "조회"
+    }) { if (registered == true) dialog = true else request(false) }
+    message?.let { Text(it, modifier = Modifier.padding(horizontal = 16.dp)) }
+    if (dialog) AlertDialog(onDismissRequest = { dialog = false }, title = { Text("등록한 음성 프로필을 삭제할까요?") },
+        confirmButton = { TextButton(onClick = { dialog = false; request(true) }) { Text("삭제") } },
+        dismissButton = { TextButton(onClick = { dialog = false }) { Text("취소") } })
 }
