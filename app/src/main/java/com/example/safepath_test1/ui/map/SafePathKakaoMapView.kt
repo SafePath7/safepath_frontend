@@ -21,7 +21,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.safepath_test1.location.SafetyRepository
 import com.example.safepath_test1.model.GeoPoint
 import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.KakaoMapReadyCallback
@@ -190,136 +189,59 @@ fun SafePathKakaoMapView(
         }
     }
 
-    LaunchedEffect(
-        kakaoMap,
-        showSafetyFacilities,
-        facilityLatitudeBucket,
-        facilityLongitudeBucket,
-        facilityRetry,
-    ) {
-        val map = kakaoMap ?: return@LaunchedEffect
-        val manager = map.labelManager ?: return@LaunchedEffect
-        val cctvLayer =
-            manager.getLodLayer(CctvLayerId)
-                ?: manager.addLodLayer(
-                    LabelLayerOptions.from(CctvLayerId).setLodRadius(55f).setZOrder(5_000)
-                )
-                ?: return@LaunchedEffect
-        val lightLayer =
-            manager.getLodLayer(LightLayerId)
-                ?: manager.addLodLayer(
-                    LabelLayerOptions.from(LightLayerId).setLodRadius(45f).setZOrder(4_000)
-                )
-                ?: return@LaunchedEffect
-
-        if (!showSafetyFacilities) {
-            cctvLayer.setVisible(false)
-            lightLayer.setVisible(false)
+    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry) {
+        val manager = kakaoMap?.labelManager ?: return@LaunchedEffect
+        val types = listOf(
+            Triple(com.example.safepath_test1.location.FacilityType.CCTV, CctvLayerId, "marker_cctv.png"),
+            Triple(com.example.safepath_test1.location.FacilityType.LIGHT, LightLayerId, "marker_streetlight.png"),
+            Triple(com.example.safepath_test1.location.FacilityType.BELL, BellLayerId, "marker_safety_bell.png"),
+            Triple(com.example.safepath_test1.location.FacilityType.POLICE, PoliceLayerId, "marker_police_station.png"),
+            Triple(com.example.safepath_test1.location.FacilityType.FIRE, FireLayerId, "marker_fire_station.png"),
+        )
+        val layers = types.mapNotNull { (type, id, icon) ->
+            val layer = manager.getLodLayer(id) ?: manager.addLodLayer(LabelLayerOptions.from(id).setLodRadius(45f).setZOrder(5_000))
+            layer?.let { Triple(type, it, icon) }
+        }
+        val otherLayer = manager.getLodLayer("safepath-other-facilities")
+            ?: manager.addLodLayer(LabelLayerOptions.from("safepath-other-facilities").setLodRadius(45f).setZOrder(5_000))
+        layers.forEach { (_, layer, _) -> layer.setVisible(showSafetyFacilities); layer.removeAll() }
+        otherLayer?.setVisible(showSafetyFacilities)
+        otherLayer?.removeAll()
+        if (!showSafetyFacilities) return@LaunchedEffect
+        val facilities = try {
+            val response = com.example.safepath_test1.api.MapBackend(context).facilities(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
+            check(response.mode == "MARKER") { "Unexpected facility response mode" }
+            response.facilities
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) {
+            Log.w(MapTag, "안전시설 조회 실패", e)
+            types.forEach { (type, _, _) -> latestFacilityStatus(type, false) }
             return@LaunchedEffect
         }
-        cctvLayer.setVisible(true)
-        lightLayer.setVisible(true)
-        cctvLayer.removeAll()
-        lightLayer.removeAll()
-
-        val cctvStyle =
-            facilityMarkerStyle(context, "marker_cctv.png")
-        val lightStyle =
-            facilityMarkerStyle(context, "marker_streetlight.png")
-        val (cctvOptions, lightOptions) =
-            withContext(Dispatchers.Default) {
-                val center = GeoPoint(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
-                val cctvs =
-                    SafetyRepository.facilitiesNearPoint(
-                            try { SafetyRepository.getCctvFacilities(context).also { withContext(Dispatchers.Main) { latestFacilityStatus(com.example.safepath_test1.location.FacilityType.CCTV, true) } } } catch (e: java.io.IOException) { Log.w(MapTag, "CCTV 자료 조회 실패", e); withContext(Dispatchers.Main) { latestFacilityStatus(com.example.safepath_test1.location.FacilityType.CCTV, false) }; emptyList() },
-                            center.latitude,
-                            center.longitude,
-                            FacilityDisplayRadiusMeters,
-                            MaxCctvLabels,
-                        )
-                        .map { facility ->
-                            LabelOptions.from(LatLng.from(facility.latitude, facility.longitude))
-                                .setStyles(cctvStyle)
-                        }
-                val lights =
-                    SafetyRepository.facilitiesNearPoint(
-                            try { SafetyRepository.getStreetlightFacilities(context).also { withContext(Dispatchers.Main) { latestFacilityStatus(com.example.safepath_test1.location.FacilityType.LIGHT, true) } } } catch (e: java.io.IOException) { Log.w(MapTag, "가로등 자료 조회 실패", e); withContext(Dispatchers.Main) { latestFacilityStatus(com.example.safepath_test1.location.FacilityType.LIGHT, false) }; emptyList() },
-                            center.latitude,
-                            center.longitude,
-                            FacilityDisplayRadiusMeters,
-                            MaxStreetlightLabels,
-                        )
-                        .map { facility ->
-                            LabelOptions.from(LatLng.from(facility.latitude, facility.longitude))
-                                .setStyles(lightStyle)
-                        }
-                cctvs to lights
+        layers.forEach { (type, layer, icon) ->
+            latestFacilityStatus(type, true)
+            val style = facilityMarkerStyle(context, icon)
+            val labels = facilities.asSequence().filter { facility ->
+                when (type) {
+                    com.example.safepath_test1.location.FacilityType.CCTV -> facility.facilityType == "CCTV"
+                    com.example.safepath_test1.location.FacilityType.LIGHT -> facility.facilityType == "SECURITY_LIGHT"
+                    com.example.safepath_test1.location.FacilityType.BELL -> facility.facilityType == "EMERGENCY_CALL_BOX"
+                    com.example.safepath_test1.location.FacilityType.POLICE -> facility.facilityType == "POLICE"
+                    com.example.safepath_test1.location.FacilityType.FIRE -> facility.facilityType == "FIRE"
+                }
+            }.filter { it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
+                .map { LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(style) }.toList()
+            if (labels.isNotEmpty()) layer.addLodLabels(labels)
+        }
+        // Preserve visibility for every server type, including newly introduced ones.
+        val knownTypes = setOf("CCTV", "SECURITY_LIGHT", "EMERGENCY_CALL_BOX", "POLICE", "FIRE")
+        val otherLabels = facilities.filter { it.facilityType !in knownTypes && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
+            .map { facility ->
+                val color = if (facility.facilityType == "SAFETY_GUARDIAN_STORE") "#6A3FB5" else "#666666"
+                LabelOptions.from(LatLng.from(facility.latitude, facility.longitude))
+                    .setStyles(createDotBitmap(30, Color.parseColor(color), 3))
             }
-        if (cctvOptions.isNotEmpty()) cctvLayer.addLodLabels(cctvOptions)
-        if (lightOptions.isNotEmpty()) lightLayer.addLodLabels(lightOptions)
-    }
-
-    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry) {
-        val manager = kakaoMap?.labelManager ?: return@LaunchedEffect
-        val layer = manager.getLodLayer(FireLayerId)
-            ?: manager.addLodLayer(LabelLayerOptions.from(FireLayerId).setLodRadius(45f).setZOrder(6_200))
-            ?: return@LaunchedEffect
-        layer.setVisible(showSafetyFacilities)
-        layer.removeAll()
-        if (!showSafetyFacilities) return@LaunchedEffect
-        val center = GeoPoint(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
-        val stations = try { SafetyRepository.getFireStations(context) } catch (e: java.io.IOException) {
-            Log.w(MapTag, "소방시설 자료 조회 실패: ${e.message}"); latestFacilityStatus(com.example.safepath_test1.location.FacilityType.FIRE, false); return@LaunchedEffect
-        }
-        latestFacilityStatus(com.example.safepath_test1.location.FacilityType.FIRE, true)
-        val style = facilityMarkerStyle(context, "marker_fire_station.png")
-        val labels = withContext(Dispatchers.Default) {
-            SafetyRepository.facilitiesNearPoint(stations, center.latitude, center.longitude, FacilityDisplayRadiusMeters, 2000)
-                .map { LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(style) }
-        }
-        if (labels.isNotEmpty()) layer.addLodLabels(labels)
-    }
-
-    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry) {
-        val manager = kakaoMap?.labelManager ?: return@LaunchedEffect
-        val layer = manager.getLodLayer(PoliceLayerId)
-            ?: manager.addLodLayer(LabelLayerOptions.from(PoliceLayerId).setLodRadius(45f).setZOrder(6_100))
-            ?: return@LaunchedEffect
-        layer.setVisible(showSafetyFacilities)
-        layer.removeAll()
-        if (!showSafetyFacilities) return@LaunchedEffect
-        val center = GeoPoint(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
-        val police = try { SafetyRepository.getPoliceFacilities(context) } catch (e: java.io.IOException) {
-            Log.w(MapTag, "경찰시설 자료 조회 실패", e); latestFacilityStatus(com.example.safepath_test1.location.FacilityType.POLICE, false); return@LaunchedEffect
-        }
-        latestFacilityStatus(com.example.safepath_test1.location.FacilityType.POLICE, true)
-        val style = facilityMarkerStyle(context, "marker_police_station.png")
-        val labels = withContext(Dispatchers.Default) {
-            SafetyRepository.facilitiesNearPoint(police, center.latitude, center.longitude, FacilityDisplayRadiusMeters, 2000)
-                .map { LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(style) }
-        }
-        if (labels.isNotEmpty()) layer.addLodLabels(labels)
-    }
-
-    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry) {
-        val manager = kakaoMap?.labelManager ?: return@LaunchedEffect
-        val layer = manager.getLodLayer(BellLayerId)
-            ?: manager.addLodLayer(LabelLayerOptions.from(BellLayerId).setLodRadius(45f).setZOrder(6_000))
-            ?: return@LaunchedEffect
-        layer.setVisible(showSafetyFacilities)
-        layer.removeAll()
-        if (!showSafetyFacilities) return@LaunchedEffect
-        val center = GeoPoint(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
-        val bells = try { SafetyRepository.getEmergencyBells(context) } catch (e: java.io.IOException) {
-            Log.w(MapTag, "비상벨 자료 조회 실패", e); latestFacilityStatus(com.example.safepath_test1.location.FacilityType.BELL, false); return@LaunchedEffect
-        }
-        latestFacilityStatus(com.example.safepath_test1.location.FacilityType.BELL, true)
-        val style = facilityMarkerStyle(context, "marker_safety_bell.png")
-        val labels = withContext(Dispatchers.Default) {
-            SafetyRepository.facilitiesNearPoint(bells, center.latitude, center.longitude, FacilityDisplayRadiusMeters, 2000)
-                .map { LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(style) }
-        }
-        if (labels.isNotEmpty()) layer.addLodLabels(labels)
+        if (otherLabels.isNotEmpty()) otherLayer?.addLodLabels(otherLabels)
     }
 
     LaunchedEffect(

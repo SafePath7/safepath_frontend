@@ -592,8 +592,6 @@ internal fun RouteOptionCard(
                     modifier = Modifier.weight(1f).padding(start = 6.dp),
                     fontSize = 13.sp,
                 )
-                if (type == RouteType.Safe && (route?.safetyMetrics?.coveredRatio ?: 0.0) >= 0.05)
-                    Text("시설 우선", color = SafeBlue, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 Text(
                     route?.let {
                         String.format(java.util.Locale.KOREA, "%.1fkm", it.distanceMeters / 1000)

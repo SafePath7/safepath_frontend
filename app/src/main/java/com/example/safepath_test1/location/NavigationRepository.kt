@@ -32,7 +32,7 @@ data class RouteResult(
     val observedFraction: Double? = null,
     val safetyFactors: Map<String, Int> = emptyMap(),
 ) {
-    val availableSafetyScore: Double? get() = serverSafetyScore ?: assessment?.score
+    val availableSafetyScore: Double? get() = serverSafetyScore
 }
 
 data class MultiRouteResult(
@@ -56,33 +56,14 @@ data class MultiRouteResult(
 object NavigationRepository {
     internal const val recommendedSafetyWeight = 0.50
 
-    @Volatile private var routingClient: Pair<String, MapboxWalkingClient>? = null
-
     suspend fun fetchMultiRoutes(
         context: Context, originLat: Double, originLng: Double,
         destLat: Double, destLng: Double,
     ): MultiRouteResult {
-        val token = context.getString(com.example.safepath_test1.R.string.mapbox_access_token).trim()
-        if (token.isBlank()) return MultiRouteResult(null, null, null, errorMessage = "지도 서비스 설정을 확인해 주세요.")
-        val source = synchronized(this) {
-            routingClient?.takeIf { it.first == token }?.second
-                ?: MapboxWalkingClient(token).also { routingClient = token to it }
-        }
-        SafetyRepository.warmAssessmentDatasets(context.applicationContext)
-        return RouteSearchEngine(source, datasetLoader = {
-            repeat(8) {
-                val snapshot = SafetyRepository.assessmentSnapshot()
-                if (snapshot.any { (it.type == FacilityType.CCTV || it.type == FacilityType.LIGHT) && it.availability == DataAvailability.AVAILABLE })
-                    return@RouteSearchEngine snapshot
-                kotlinx.coroutines.delay(100)
-            }
-            SafetyRepository.assessmentSnapshot()
-        }).search(GeoPoint(originLat, originLng), GeoPoint(destLat, destLng)) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                SafetyRepository.getCctvFacilities(context.applicationContext) to
-                    SafetyRepository.getStreetlightFacilities(context.applicationContext)
-            }
-        }
+        val backend = com.example.safepath_test1.api.MapBackend(context)
+        return mapServerRoutes(backend.routes(
+            com.example.safepath_test1.api.RouteCoordinate(originLat, originLng),
+            com.example.safepath_test1.api.RouteCoordinate(destLat, destLng)))
     }
 
     internal fun mapServerRoutes(response: com.example.safepath_test1.api.ServerRoutes): MultiRouteResult {

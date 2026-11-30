@@ -183,9 +183,6 @@ fun HomeScreen(
     val recentPrefs = remember {
         context.getSharedPreferences("safe_path_destinations", android.content.Context.MODE_PRIVATE)
     }
-    LaunchedEffect(Unit) {
-        com.example.safepath_test1.location.SafetyRepository.warmAssessmentDatasets(context.applicationContext)
-    }
     LaunchedEffect(currentLocation) {
         if (origin.name.isBlank() && currentLocation != null)
             onOriginChanged(
