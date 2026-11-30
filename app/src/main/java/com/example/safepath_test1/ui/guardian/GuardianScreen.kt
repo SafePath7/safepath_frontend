@@ -193,7 +193,7 @@ fun FriendsScreen(
                 style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onManageGuardians) { Text("보호자 관리") }
+            TextButton(onClick = onManageGuardians) { Text("귀가 모니터링") }
             IconButton(
                 onClick = {
                     keyboard?.hide()

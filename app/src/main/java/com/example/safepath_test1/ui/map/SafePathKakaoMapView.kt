@@ -69,6 +69,8 @@ fun SafePathKakaoMapView(
     alternativeRouteLines: List<Pair<String, String>> = emptyList(),
     remainingRouteGeoJson: String? = null,
     currentMarkerColor: String = "#5FA8D3",
+    originPoint: GeoPoint? = null,
+    viewerLocation: GeoPoint? = null,
     facilityRetry: Int = 0,
     onFacilityStatus: (com.example.safepath_test1.location.FacilityType, Boolean) -> Unit = { _, _ -> },
 ) {
@@ -83,6 +85,7 @@ fun SafePathKakaoMapView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapClick by rememberUpdatedState(onMapClick)
     val latestCurrentLocation by rememberUpdatedState(currentLocation)
+    val latestFallback by rememberUpdatedState(viewerLocation ?: originPoint)
     val latestDestination by rememberUpdatedState(destinationPoint)
     val latestFacilityStatus by rememberUpdatedState(onFacilityStatus)
     val mapView = remember(context) { MapView(context) }
@@ -113,7 +116,7 @@ fun SafePathKakaoMapView(
             },
             object : KakaoMapReadyCallback() {
                 override fun getPosition(): LatLng {
-                    val center = latestCurrentLocation ?: latestDestination ?: SeoulFallback
+                    val center = latestCurrentLocation ?: latestFallback ?: latestDestination ?: SeoulFallback
                     return LatLng.from(center.latitude, center.longitude)
                 }
 
@@ -173,7 +176,7 @@ fun SafePathKakaoMapView(
         }
     }
 
-    LaunchedEffect(kakaoMap, destinationPoint) {
+    LaunchedEffect(kakaoMap, destinationPoint, originPoint, viewerLocation) {
         val map = kakaoMap ?: return@LaunchedEffect
         val manager = map.labelManager ?: return@LaunchedEffect
         val layer =
@@ -181,6 +184,24 @@ fun SafePathKakaoMapView(
                 ?: manager.addLayer(LabelLayerOptions.from(DestinationLayerId).setZOrder(8_000))
                 ?: return@LaunchedEffect
         layer.removeAll()
+        fun marker(point: GeoPoint, label: String, color: Int) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28f }
+            val width = paint.measureText(label).toInt() + 20
+            val bitmap = Bitmap.createBitmap(width, 46, Bitmap.Config.ARGB_8888)
+            Canvas(bitmap).apply {
+                paint.color = color
+                drawRoundRect(0f, 0f, width.toFloat(), 46f, 12f, 12f, paint)
+                paint.color = Color.WHITE
+                drawText(label, 10f, 33f, paint)
+            }
+            layer.addLabel(LabelOptions.from(LatLng.from(point.latitude, point.longitude)).setStyles(bitmap))
+        }
+        originPoint?.let { marker(it, "출발지", Color.DKGRAY) }
+        viewerLocation?.let { marker(it, "내 위치", Color.rgb(36, 94, 175)) }
+        if (originPoint != null && destinationPoint != null) {
+            marker(destinationPoint, "목적지", Color.rgb(27, 73, 101))
+            return@LaunchedEffect
+        }
         destinationPoint?.let { point ->
             layer.addLabel(
                 LabelOptions.from(LatLng.from(point.latitude, point.longitude))

@@ -262,3 +262,13 @@ test('old automated delivery endpoints are disabled', async () => {
   assert.equal((await call('/requests/alimtalk', 'sender', draft)).status, 404);
   assert.equal((await call('/requests', 'sender', draft)).status, 404);
 });
+
+test('existing friends see the signed-in account SafePath name after synchronization', async () => {
+  const id = await create();
+  await open(id);
+  await call(`/requests/${id}/accept`, 'receiver');
+  const result = await call('/friends/list', 'receiver', { profileName: 'SafePath 팀원 테스트' });
+  assert.equal(result.status, 200);
+  const list = await call('/friends', 'sender', null, 'GET');
+  assert.equal(list.body.friends[0].name, 'SafePath 팀원 테스트');
+});

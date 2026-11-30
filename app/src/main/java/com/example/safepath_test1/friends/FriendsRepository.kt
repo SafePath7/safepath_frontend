@@ -44,7 +44,15 @@ class FriendsRepository(private val context: Context) : FriendsDataSource {
 
     override suspend fun load(): FriendsSnapshot {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: error("로그인이 필요합니다.")
-        val json = request("GET", "/friends")
+        val preferences = context.getSharedPreferences("safe_path_profile", Context.MODE_PRIVATE)
+        val name = preferences.getString("user_name", null)?.trim()
+        val json = if (preferences.getString("onboarded_uid", null) == uid && !name.isNullOrBlank()) {
+            try {
+                request("POST", "/friends/list", JSONObject().put("profileName", name))
+            } catch (_: java.io.FileNotFoundException) {
+                request("GET", "/friends")
+            }
+        } else request("GET", "/friends")
         val friends =
             json.getJSONArray("friends").objects().map {
                 GuardianItem(it.getString("id"), it.getString("name"), "친구", it.optString("phone"))
@@ -124,6 +132,7 @@ class FriendsRepository(private val context: Context) : FriendsDataSource {
                     }
                 }
                 val status = connection.responseCode
+                if (status == 404 && path == "/friends/list") throw java.io.FileNotFoundException(path)
                 if (status == 401) {
                     // FD-002: an invalid session returns to login. Do not sign out a newer account.
                     if (FirebaseAuth.getInstance().currentUser?.uid == user.uid) FirebaseAuth.getInstance().signOut()

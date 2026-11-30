@@ -184,7 +184,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val tab = SafePathTab.entries.find { it.name == selectedTab } ?: SafePathTab.Home
     BackHandler(enabled = tab != SafePathTab.Home) {
         if (showGuardianManagement && tab == SafePathTab.Friends) showGuardianManagement = false
-        else selectedTab = SafePathTab.Home.name
+        else selectedTab = if (tab == SafePathTab.Guardian) SafePathTab.Friends.name else SafePathTab.Home.name
     }
 
     Box(
@@ -287,14 +287,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 if (showGuardianManagement) com.example.safepath_test1.ui.guardian.BackendGuardianScreen(modifier = Modifier.padding(bottom = 100.dp), onBack = { showGuardianManagement = false })
                 else com.example.safepath_test1.ui.guardian.FriendsScreen(
                     modifier = Modifier.padding(bottom = 100.dp),
-                    onManageGuardians = { showGuardianManagement = true },
+                    onManageGuardians = { selectedTab = SafePathTab.Guardian.name },
                     onInviteCreated = { invite ->
                         com.example.safepath_test1.friends.shareFriendInvite(context, invite)?.let { error ->
                             android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_LONG).show()
                         }
                     },
                 )
-            SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(modifier = Modifier.padding(bottom = 100.dp))
+            SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(viewerLocation = currentLocation, modifier = Modifier.padding(bottom = 100.dp))
             SafePathTab.Profile ->
                 ProfileScreen(
                     hasLocationPermission = hasLocationPermission,

@@ -31,6 +31,13 @@ class SafePathMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val notification = message.notification
         val type = message.data["type"]
+        if (type == "SOS") {
+            FirebaseAuth.getInstance().currentUser?.uid?.let { recipient ->
+                val body = notification?.body ?: "긴급 SOS 요청이 도착했습니다."
+                getSharedPreferences("guardian_sos", MODE_PRIVATE).edit().putString(recipient,
+                    body + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date())).apply()
+            }
+        }
         if (notification == null && type !in protectionNotificationTypes) return
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = getSystemService(NotificationManager::class.java)

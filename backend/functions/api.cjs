@@ -151,7 +151,16 @@ function createApi({ db, auth, publicOrigin, now = () => Date.now() }) {
       .json(publicRequest(previous || request, previous?.id || requestId));
   });
 
-  router.get('/friends', signedIn, async (req, res) => {
+  async function listFriends(req, res) {
+    if (req.method === 'POST') {
+      const name = req.body?.profileName;
+      if (typeof name !== 'string' || !name.trim() || name.length > 50 || /[\x00-\x1f]/.test(name))
+        throw new ApiError(400, 'SafePath 이름을 확인해 주세요.');
+      const profile = db.collection('friendDisplayNames').doc(req.user.uid);
+      await db.runTransaction(async tx => {
+        if ((await tx.get(profile)).data()?.name !== name.trim()) tx.set(profile, { name: name.trim() });
+      });
+    }
     const phone = normalizePhone(req.user.phoneNumber || '');
     const [friends, sent, received, shared] = await Promise.all([
       db.collection('friendUsers').doc(req.user.uid).collection('friends').get(),
@@ -173,7 +182,10 @@ function createApi({ db, auth, publicOrigin, now = () => Date.now() }) {
           createdAt: doc.data().createdAt,
         }));
     res.json({
-      friends: friends.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
+      friends: await Promise.all(friends.docs.map(async doc => {
+        const profile = await db.collection('friendDisplayNames').doc(doc.id).get();
+        return { ...doc.data(), id: doc.id, name: profile.data()?.name || doc.data().name };
+      })),
       received: pending(
         {
           docs: [
@@ -184,7 +196,9 @@ function createApi({ db, auth, publicOrigin, now = () => Date.now() }) {
       ),
       sent: pending(sent, 'recipientName'),
     });
-  });
+  }
+  router.get('/friends', signedIn, listFriends);
+  router.post('/friends/list', signedIn, listFriends);
 
   router.post('/requests/:id/disconnect', signedIn, async (req, res) => {
     const otherUid = safeId(req.params.id);

@@ -31,9 +31,9 @@ fun SafePathBottomBar(
             containerColor = Color.White,
             tonalElevation = 0.dp,
         ) {
-            SafePathTab.entries.forEach { tab ->
+            SafePathTab.entries.filter { it != SafePathTab.Guardian }.forEach { tab ->
                 NavigationBarItem(
-                    selected = tab == selectedTab,
+                    selected = tab == selectedTab || (tab == SafePathTab.Friends && selectedTab == SafePathTab.Guardian),
                     onClick = { onTabSelected(tab) },
                     icon = {
                         Icon(tab.icon, contentDescription = null, modifier = Modifier.size(22.dp))
