@@ -1,17 +1,25 @@
 package com.example.safepath_test1.api
 
 import android.content.Context
+import android.util.Log
 import com.example.safepath_test1.R
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.tasks.await
 import okhttp3.MediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import retrofit2.HttpException
 import retrofit2.http.Header
 import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
+
+private const val TAG = "AiRepository"
+
+// AI 서버가 401 본문에 담는 토큰 만료 사유다.
+private const val EXPIRED_TOKEN = "expired_token"
 
 /**
  * AI 서버 POST /api/ai/analyze 응답 중 폰이 쓰는 값(AI 저장소 docs/api/README.md).
@@ -68,7 +76,9 @@ internal interface AiApi {
  * AI 위험 분석 서버를 부른다. 백엔드와 같은 Firebase ID 토큰을 붙이고, AI 서버는 이 토큰을 그대로 백엔드에 넘긴다.
  *
  * 토큰은 AuthenticatedBackend.request를 쓰지 않고 여기서 직접 받는다. request는 401이면 로그아웃하는데,
- * AI 서버의 401은 로그인 문제가 아니라 AI 서버 키(AI_API_KEY) 설정 문제라서 사용자를 로그아웃시키면 안 된다.
+ * AI 서버의 401은 토큰 만료일 수 있어서 바로 로그아웃시키면 안 된다.
+ * 401 본문이 expired_token이면 토큰을 새로 받아 한 번만 다시 보낸다.
+ * no_token·invalid_token이면 다시 보내지 않고 로그만 남긴다(로그인 상태 확인이 필요하다).
  */
 internal class AiRepository(context: Context) {
     private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 10)
@@ -78,7 +88,24 @@ internal class AiRepository(context: Context) {
 
     suspend fun analyze(request: AiAnalyzeRequest): AiAnalyzeResult {
         val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
-        val token = user.getIdToken(false).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
+        return try {
+            send(request, idToken(user, forceRefresh = false))
+        } catch (e: HttpException) {
+            if (e.code() != 401) throw e
+            val reason = e.response()?.errorBody()?.string().orEmpty()
+            if (!reason.contains(EXPIRED_TOKEN)) {
+                Log.w(TAG, "AI rejected the token; check sign-in state")
+                throw e
+            }
+            Log.i(TAG, "AI token expired; retrying once with a refreshed token")
+            send(request, idToken(user, forceRefresh = true))
+        }
+    }
+
+    private suspend fun idToken(user: FirebaseUser, forceRefresh: Boolean): String =
+        user.getIdToken(forceRefresh).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
+
+    private suspend fun send(request: AiAnalyzeRequest, token: String): AiAnalyzeResult {
         val file =
             MultipartBody.Part.createFormData(
                 "file",
