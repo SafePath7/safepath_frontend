@@ -48,6 +48,8 @@ val friendsApiBaseUrl =
 
 val backendApiBaseUrl = providers.gradleProperty("SAFEPATH_API_BASE_URL")
     .orElse(localProperties.getProperty("SAFEPATH_API_BASE_URL") ?: "").get().trim().trimEnd('/')
+val aiApiBaseUrl = providers.gradleProperty("SAFEPATH_AI_BASE_URL")
+    .orElse(localProperties.getProperty("SAFEPATH_AI_BASE_URL") ?: "").get().trim().trimEnd('/')
 
 // 디버그 전용 로컬 테스트 설정. 운영 빌드에는 전달하지 않는다.
 val testServerUrl = localProperties.getProperty("SAFEPATH_TEST_URL", "").trim()
@@ -73,6 +75,7 @@ android {
         resValue("string", "kakao_rest_api_key", kakaoRestApiKey)
         resValue("string", "kakao_native_app_key", kakaoNativeAppKey)
         resValue("string", "friends_api_base_url", friendsApiBaseUrl)
+        resValue("string", "safepath_ai_base_url", aiApiBaseUrl)
         resValue("string", "public_data_api_key", localProperties.getProperty("PUBLIC_DATA_API_KEY", "").trim())
         resValue("string", "safemap_api_key", localProperties.getProperty("SAFEMAP_API_KEY", "").trim().replace("\"", ""))
     }

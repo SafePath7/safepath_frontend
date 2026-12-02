@@ -19,15 +19,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.safepath_test1.ui.guardian.readGuardians
 import com.example.safepath_test1.ui.settings.SettingsScreen
 import com.example.safepath_test1.ui.theme.*
 import com.google.firebase.auth.FirebaseAuth
+import com.google.android.gms.wearable.Wearable
 import com.example.safepath_test1.api.AccountRepository
 import com.example.safepath_test1.api.AccountProfile
 import com.example.safepath_test1.api.accountErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @Composable
 internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettingsClick: () -> Unit) {
@@ -121,4 +129,47 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
                 }
             }
         }
+        WatchConnectionCard()
+}
+
+private enum class WatchConnectionStatus(val label: String) {
+    Checking("확인 중"),
+    Connected("연결됨"),
+    Disconnected("연결 안 됨"),
+    Unavailable("연결 상태 확인 불가"),
+}
+
+@Composable
+private fun WatchConnectionCard() {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var status by remember { mutableStateOf(WatchConnectionStatus.Checking) }
+
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (currentCoroutineContext().isActive) {
+                status = try {
+                    val nodes = Wearable.getNodeClient(context).connectedNodes.await()
+                    if (nodes.isEmpty()) WatchConnectionStatus.Disconnected else WatchConnectionStatus.Connected
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    WatchConnectionStatus.Unavailable
+                }
+                delay(5_000L)
+            }
+        }
+    }
+
+    Surface(
+        color = Color.White,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ProfileSetting(
+            title = "워치 연결",
+            value = status.label,
+            valueColor = if (status == WatchConnectionStatus.Connected) SafeGreen else TextMuted,
+        )
+    }
 }
