@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -114,10 +115,7 @@ fun FriendsScreen(
     val backendViewModel: BackendGuardianViewModel = viewModel()
     val backendState by backendViewModel.state.collectAsStateWithLifecycle()
     val backendRows = backendState.rows
-    val backendIds = backendRows.map { it.id.toString() }.toSet()
-    val backendFriends = backendRows.filter { it.userId == backendState.myId && it.status == "ACCEPTED" }
-        .map { GuardianItem("backend:${it.id}", it.guardianName, "보호자", "") }
-    val displayedGuardians = (guardians + friendState.friends.filterNot { it.id in backendIds } + backendFriends).distinctBy { it.id }
+    val displayedGuardians = (guardians + friendState.friends).distinctBy { it.id }
     val displayedReceived =
         (if (friendsViewModel.isConfigured) friendState.received else receivedRequests) +
             backendRows.filter { it.guardianId == backendState.myId && it.status == "PENDING" }
@@ -176,12 +174,12 @@ fun FriendsScreen(
         appliedQuery = query.trim()
         keyboard?.hide()
     }
+    Box(modifier.fillMaxSize().imePadding()) {
     Column(
-        modifier
+        Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .imePadding()
             .padding(horizontal = 20.dp)
     ) {
         Row(
@@ -193,16 +191,6 @@ fun FriendsScreen(
                 style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onManageGuardians) { Text("귀가 모니터링") }
-            IconButton(
-                onClick = {
-                    keyboard?.hide()
-                    friendsViewModel.clearError()
-                    showAddFriend = true
-                }
-            ) {
-                Icon(Icons.Default.PersonAdd, "친구 추가", tint = TextMain)
-            }
             IconButton(
                 onClick = {
                     keyboard?.hide()
@@ -268,7 +256,6 @@ fun FriendsScreen(
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f),
             )
-            Text("길게 눌러 연결 해제", color = TextMuted, style = MaterialTheme.typography.labelSmall)
         }
         if (!showAddFriend && friendState.error != null) {
             Text(
@@ -300,12 +287,12 @@ fun FriendsScreen(
         } else
             LazyColumn(
                 Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
             ) {
                 items(matches, key = { it.id }) { friend ->
                     Row(
                         Modifier.fillMaxWidth()
-                            .combinedClickable(onClick = { selectedFriend = friend }, onLongClick = { disconnect = friend })
+                            .clickable { selectedFriend = friend }
                             .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -315,12 +302,7 @@ fun FriendsScreen(
                             modifier = Modifier.size(52.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    friend.name.take(1),
-                                    color = SafeBlue,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
-                                )
+                                Icon(Icons.Default.Person, contentDescription = null, tint = SafeBlue, modifier = Modifier.size(30.dp))
                             }
                         }
                         Column(
@@ -352,18 +334,54 @@ fun FriendsScreen(
                 }
             }
     }
+    FloatingActionButton(
+        onClick = onManageGuardians,
+        modifier = Modifier.align(Alignment.BottomStart).padding(20.dp).size(56.dp),
+        shape = CircleShape,
+        containerColor = Color.White,
+        contentColor = SafeBlue,
+    ) { Icon(Icons.Default.Monitor, contentDescription = "귀가 모니터링") }
+    FloatingActionButton(
+        onClick = { keyboard?.hide(); friendsViewModel.clearError(); showAddFriend = true },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp),
+        shape = CircleShape,
+        containerColor = SafeBlue,
+        contentColor = Color.White,
+    ) { Icon(Icons.Default.Add, contentDescription = "친구 추가") }
+    }
     selectedFriend?.let { friend ->
         AlertDialog(
             onDismissRequest = { selectedFriend = null },
-            title = { Text("친구 정보") },
+            title = { Text("친구 정보", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("이름: ${friend.name}")
-                    Text("관계: ${friend.relationship}")
-                    Text("전화번호: ${friend.phone.ifBlank { "정보 없음" }}")
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Surface(shape = CircleShape, color = SkyBlue.copy(alpha = .16f), modifier = Modifier.size(72.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = SafeBlue, modifier = Modifier.size(40.dp))
+                        }
+                    }
+                    Text(friend.name, color = TextMain, style = MaterialTheme.typography.titleLarge)
+                    Surface(shape = RoundedCornerShape(18.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("관계", color = TextMuted)
+                                Text(friend.relationship.ifBlank { "정보 없음" }, color = TextMain, fontWeight = FontWeight.SemiBold)
+                            }
+                            HorizontalDivider(color = AppBorder)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("전화번호", color = TextMuted)
+                                Text(friend.phone.ifBlank { "정보 없음" }, color = TextMain, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { selectedFriend = null }) { Text("확인") } },
+            confirmButton = { Button(onClick = { selectedFriend = null }, shape = RoundedCornerShape(14.dp)) { Text("확인") } },
+            dismissButton = {
+                TextButton(onClick = { selectedFriend = null; disconnect = friend }) {
+                    Text(if (friend.id.startsWith("backend:") || friendState.friends.any { it.id == friend.id }) "연결 해제" else "삭제", color = DangerRed)
+                }
+            },
         )
     }
     if (showAddFriend)
@@ -486,7 +504,7 @@ fun FriendsScreen(
         AlertDialog(
             onDismissRequest = { disconnect = null },
             title = { Text("연결을 해제할까요?") },
-            text = { Text("${target.name} 연락처를 기기 목록에서 제거합니다.") },
+            text = { Text(if (target.id.startsWith("backend:")) "${target.name}님과의 보호자 연결을 해제합니다." else if (friendState.friends.any { it.id == target.id }) "${target.name}님과의 친구 연결을 해제합니다." else "${target.name} 연락처를 기기 목록에서 삭제합니다.") },
             confirmButton = {
                 TextButton(
                     onClick = {

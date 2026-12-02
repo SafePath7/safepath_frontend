@@ -1,5 +1,7 @@
 package com.example.safepath_test1
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.location.LocationListener
@@ -294,29 +296,11 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                         }
                     },
                 )
-            SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(viewerLocation = currentLocation, modifier = Modifier.padding(bottom = 100.dp))
+            SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(viewerLocation = currentLocation, modifier = Modifier.padding(bottom = 100.dp), onBack = { selectedTab = SafePathTab.Friends.name })
             SafePathTab.Profile ->
                 ProfileScreen(
                     hasLocationPermission = hasLocationPermission,
                     onLogout = onLogout,
-                    onSosClick = {
-                        if (
-                            context
-                                .getSharedPreferences(
-                                    "safe_path_settings",
-                                    android.content.Context.MODE_PRIVATE,
-                                )
-                                .getBoolean("sos_enabled", true)
-                        )
-                            showSosConfirmation = true
-                        else
-                            android.widget.Toast.makeText(
-                                    context,
-                                    "설정에서 SOS 버튼을 활성화해 주세요.",
-                                    android.widget.Toast.LENGTH_SHORT,
-                                )
-                                .show()
-                    },
                     modifier = Modifier.padding(bottom = 100.dp),
                 )
         }
@@ -331,6 +315,18 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     else android.widget.Toast.makeText(context, "설정에서 SOS 버튼을 활성화해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
                 },
             )
+        }
+        if (tab == SafePathTab.Home && !testJourneyActive) {
+            androidx.compose.material3.FloatingActionButton(
+                onClick = {
+                    if (context.getSharedPreferences("safe_path_settings", android.content.Context.MODE_PRIVATE).getBoolean("sos_enabled", true)) showSosConfirmation = true
+                    else android.widget.Toast.makeText(context, "설정에서 SOS 버튼을 활성화해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 110.dp),
+                containerColor = com.example.safepath_test1.ui.theme.DangerRed,
+                contentColor = Color.White,
+                shape = androidx.compose.foundation.shape.CircleShape,
+            ) { Text("SOS", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
         }
         SafePathBottomBar(
             selectedTab = tab,

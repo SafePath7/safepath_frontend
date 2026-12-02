@@ -1,12 +1,21 @@
 package com.example.safepath_test1.ui.components
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.safepath_test1.ui.SafePathTab
 import com.example.safepath_test1.ui.theme.SafeBlue
 import com.example.safepath_test1.ui.theme.TextMuted
@@ -20,34 +29,29 @@ fun SafePathBottomBar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth().navigationBarsPadding(),
-        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp),
+        modifier = modifier.fillMaxWidth(.7f).navigationBarsPadding().padding(bottom = 12.dp)
+            .border(1.dp, Color.Black.copy(alpha = .14f), RoundedCornerShape(28.dp)),
+        shape = RoundedCornerShape(28.dp),
         color = Color.White,
         shadowElevation = 0.dp,
     ) {
-        NavigationBar(
-            modifier = Modifier.height(68.dp),
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            containerColor = Color.White,
-            tonalElevation = 0.dp,
-        ) {
+        Row(Modifier.height(68.dp).padding(6.dp).selectableGroup()) {
             SafePathTab.entries.filter { it != SafePathTab.Guardian }.forEach { tab ->
-                NavigationBarItem(
-                    selected = tab == selectedTab || (tab == SafePathTab.Friends && selectedTab == SafePathTab.Guardian),
-                    onClick = { onTabSelected(tab) },
-                    icon = {
-                        Icon(tab.icon, contentDescription = null, modifier = Modifier.size(22.dp))
-                    },
-                    label = { Text(tab.label) },
-                    colors =
-                        NavigationBarItemDefaults.colors(
-                            selectedIconColor = SafeBlue,
-                            selectedTextColor = SafeBlue,
-                            indicatorColor = SafeBlue.copy(alpha = .10f),
-                            unselectedIconColor = TextMuted,
-                            unselectedTextColor = TextMuted,
-                        ),
-                )
+                val selected = tab == selectedTab ||
+                    (tab == SafePathTab.Friends && selectedTab == SafePathTab.Guardian)
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (selected) SafeBlue.copy(alpha = .10f) else Color.Transparent)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onTabSelected(tab) }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(tab.icon, contentDescription = null, modifier = Modifier.size(24.dp),
+                        tint = if (selected) SafeBlue else TextMuted)
+                    Text(tab.label, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = if (selected) SafeBlue else Color(0xFF4F6571))
+                }
             }
         }
     }

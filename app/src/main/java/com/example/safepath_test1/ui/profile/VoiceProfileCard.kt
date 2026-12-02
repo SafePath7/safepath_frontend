@@ -4,15 +4,28 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.safepath_test1.R
@@ -47,6 +60,7 @@ internal fun VoiceProfileCard() {
     var recordingFile by remember { mutableStateOf<File?>(null) }
     var recordingStartedAt by remember { mutableLongStateOf(0L) }
     var deleteDialog by remember { mutableStateOf(false) }
+    var recordingDialog by remember { mutableStateOf(false) }
 
     fun startRecording() {
         try {
@@ -93,20 +107,77 @@ internal fun VoiceProfileCard() {
         catch (_: Exception) { message = "등록 상태를 확인하지 못했습니다." }
     }
 
-    Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("내 목소리", style = MaterialTheme.typography.titleSmall)
-            Text(
+    Surface(
+        color = Color.White,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("내 목소리", style = MaterialTheme.typography.titleMedium)
+                    Text(
                 when (registered) {
                     true -> "목소리 정보가 등록되어 있어요."
                     false -> "등록된 목소리 정보가 없어요."
                     null -> "등록 상태를 확인하고 있어요."
                 },
-                color = TextMuted,
-            )
+                        color = TextMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
             Text("녹음은 AI 분석을 거쳐 서버에 저장됩니다.", color = TextMuted, style = MaterialTheme.typography.bodySmall)
             message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(modifier = Modifier.weight(1f), enabled = !busy, onClick = { message = null; recordingDialog = true }) {
+                    Text(if (registered == true) "다시 녹음" else "녹음하기")
+                }
+                if (registered == true) {
+                    TextButton(enabled = !busy, onClick = { deleteDialog = true }) { Text("삭제") }
+                }
+            }
+        }
+    }
+    if (recordingDialog) AlertDialog(
+        onDismissRequest = { if (recorder == null) recordingDialog = false },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = Color(0xFFF8F9FD),
+        title = { Text("목소리 등록", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            val transition = rememberInfiniteTransition(label = "voice")
+            val pulse by transition.animateFloat(
+                initialValue = 0.65f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "pulse",
+            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(54.dp)) {
+                    listOf(18, 30, 44, 30, 18).forEachIndexed { index, height ->
+                        Box(Modifier.width(7.dp).height((height * if (recorder != null) { if (index % 2 == 0) pulse else 1.65f - pulse } else 0.5f).dp)
+                            .background(Brush.verticalGradient(listOf(Color(0xFF806CFF), Color(0xFF53CFEA))), CircleShape))
+                    }
+                }
+                Text(if (recorder != null) "듣고 있어요" else "아래 문장을 읽어 주세요", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "안녕하세요, 오늘도 안전하게 집으로 돌아가고 있어요.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Text("20초 이상 천천히 반복해서 읽어 주세요.", color = TextMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
                 Button(enabled = !busy, onClick = {
                     val active = recorder
                     if (active == null) {
@@ -124,6 +195,7 @@ internal fun VoiceProfileCard() {
                             recordingFile = null
                             message = "20초 이상 녹음한 뒤 다시 시도해 주세요."
                         } else {
+                            recordingDialog = false
                             busy = true
                             scope.launch {
                                 try {
@@ -151,13 +223,19 @@ internal fun VoiceProfileCard() {
                             }
                         }
                     }
-                }) { Text(if (recorder != null) "녹음 완료" else if (registered == true) "다시 녹음" else "녹음하기") }
-                if (registered == true) {
-                    TextButton(enabled = !busy && recorder == null, onClick = { deleteDialog = true }) { Text("삭제") }
-                }
-            }
-        }
-    }
+                }) { Text(if (recorder != null) "녹음 완료" else "녹음 시작") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                recorder?.let { active -> runCatching { active.stop() }; active.release() }
+                recorder = null
+                recordingFile?.delete()
+                recordingFile = null
+                recordingDialog = false
+                message = null
+            }) { Text("취소") }
+        },
+    )
     if (deleteDialog) AlertDialog(
         onDismissRequest = { deleteDialog = false },
         title = { Text("목소리 정보를 삭제할까요?") },

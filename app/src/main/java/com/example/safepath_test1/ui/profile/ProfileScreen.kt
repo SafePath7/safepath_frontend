@@ -1,6 +1,10 @@
 package com.example.safepath_test1.ui.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.background
@@ -28,10 +32,10 @@ import com.example.safepath_test1.ui.theme.*
 fun ProfileScreen(
     hasLocationPermission: Boolean,
     onLogout: () -> Unit,
-    onSosClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showAccountSettings by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showSettings) { showSettings = false }
     if (showSettings) {
         SettingsScreen(
@@ -83,6 +87,22 @@ fun ProfileScreen(
         },
         dismissButton = { if (dialog != "phone") TextButton(enabled = !busy, onClick = profileViewModel::dismissDialog) { Text("취소") } },
     )
+    if (showAccountSettings) AlertDialog(
+        onDismissRequest = { showAccountSettings = false },
+        title = { Text("설정") },
+        text = {
+            Column {
+                ProfileAction("정보 수정") { showAccountSettings = false; profileViewModel.openDialog(ProfileDialog.NAME) }
+                HorizontalDivider(color = AppBorder)
+                ProfileAction("전화번호 변경") { showAccountSettings = false; profileViewModel.openDialog(ProfileDialog.PHONE) }
+                HorizontalDivider(color = AppBorder)
+                ProfileAction("앱 설정") { showAccountSettings = false; showSettings = true }
+                HorizontalDivider(color = AppBorder)
+                ProfileAction("회원 탈퇴", color = DangerRed) { showAccountSettings = false; profileViewModel.openDialog(ProfileDialog.WITHDRAW) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAccountSettings = false }) { Text("닫기") } },
+    )
     val friends = remember { readGuardians(context).size }
     Column(
         modifier
@@ -91,7 +111,7 @@ fun ProfileScreen(
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -104,29 +124,31 @@ fun ProfileScreen(
         }
         Surface(
             color = Color.White,
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(1.dp, AppBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     Surface(
                         shape = CircleShape,
-                        color = SafeBlue,
-                        modifier = Modifier.size(52.dp),
+                        color = FieldBg,
+                        modifier = Modifier.size(64.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                name.take(1),
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 20.sp,
+                            Icon(
+                                Icons.Default.Person,
+                                contentDescription = "프로필",
+                                tint = SafeBlue,
+                                modifier = Modifier.size(36.dp),
                             )
                         }
                     }
                     Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(name, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(phone, color = TextMuted, fontSize = 12.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleLarge, color = TextMain)
+                        Text(state.profile?.userId?.let { "회원 ID $it" } ?: "회원 ID 확인 중", color = SafeBlue, style = MaterialTheme.typography.labelLarge)
+                        Text(phone, color = TextMuted, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             if (state.signedIn) "Google 계정 연결됨" else "계정 미연결",
                             color = TextMuted,
@@ -134,7 +156,8 @@ fun ProfileScreen(
                         )
                     }
                     OutlinedButton(
-                        onClick = { showSettings = true },
+                        onClick = { showAccountSettings = true },
+                        shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                     ) {
                         Text("설정")
@@ -144,25 +167,23 @@ fun ProfileScreen(
                     ProfileStat("$friends", "연결된 친구", Modifier.weight(1f))
                     ProfileStat("—", "보호 중", Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { profileViewModel.openDialog(ProfileDialog.NAME) }) { Text("정보 수정") }
-                    TextButton(onClick = { profileViewModel.openDialog(ProfileDialog.PHONE) }) { Text("전화번호 변경") }
-                    TextButton(onClick = { profileViewModel.openDialog(ProfileDialog.WITHDRAW) }) { Text("회원 탈퇴") }
-                }
                 accountError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             }
         }
-        ProfileDetectionSettings(hasLocationPermission, onSettingsClick = { showSettings = true })
         VoiceProfileCard()
-        Button(
-            onClick = onSosClick,
-            modifier = Modifier.fillMaxWidth(0.5f).align(Alignment.CenterHorizontally),
-            colors =
-                ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) {
-            Text("SOS", maxLines = 1, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        }
+        Text("안전 설정", style = MaterialTheme.typography.titleMedium, color = TextMain)
+        ProfileDetectionSettings(hasLocationPermission, onSettingsClick = { showSettings = true })
+    }
+}
+
+@Composable
+internal fun ProfileAction(label: String, color: Color = TextMain, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodyLarge)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextMuted)
     }
 }
 

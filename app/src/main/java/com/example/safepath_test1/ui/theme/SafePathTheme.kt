@@ -26,8 +26,17 @@ private val LightColors =
     lightColorScheme(
         primary = SafeBlue,
         secondary = SkyBlue,
+        primaryContainer = Color(0xFFDDEEF5),
+        onPrimaryContainer = SafeBlue,
+        secondaryContainer = FieldBg,
+        onSecondaryContainer = TextMain,
+        surfaceVariant = FieldBg,
+        onSurfaceVariant = Color(0xFF4F6571),
+        outlineVariant = AppBorder,
+        error = DangerRed,
         background = AppBackground,
         surface = Color(0xFFFFFFFF),
+        surfaceContainerHigh = Color(0xFFF8FBFC),
         onPrimary = Color.White,
         onSurface = TextMain,
         outline = AppBorder,
@@ -39,9 +48,11 @@ private val SafePathTypography =
             Typography()
                 .headlineLarge
                 .copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
-        titleLarge = Typography().titleLarge.copy(fontWeight = FontWeight.Bold),
+        headlineSmall = Typography().headlineSmall.copy(fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+        titleLarge = Typography().titleLarge.copy(fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold),
         titleMedium = Typography().titleMedium.copy(fontWeight = FontWeight.SemiBold),
         bodyMedium = Typography().bodyMedium.copy(lineHeight = 21.sp),
+        bodySmall = Typography().bodySmall.copy(lineHeight = 18.sp),
         labelLarge = Typography().labelLarge.copy(fontWeight = FontWeight.SemiBold),
     )
 
@@ -50,6 +61,7 @@ private val SafePathShapes =
         small = RoundedCornerShape(10.dp),
         medium = RoundedCornerShape(16.dp),
         large = RoundedCornerShape(24.dp),
+        extraLarge = RoundedCornerShape(28.dp),
     )
 
 @Composable

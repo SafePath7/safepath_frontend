@@ -45,6 +45,19 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
     var showTimeout by rememberSaveable { mutableStateOf(false) }
     var timeoutText by rememberSaveable { mutableStateOf("") }
     var timeoutError by remember { mutableStateOf(false) }
+    var settingsPanel by rememberSaveable { mutableStateOf<String?>(null) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder),
+    ) {
+        Column {
+            ProfileAction("AI 위험 감지") { settingsPanel = "AI 위험 감지" }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppBorder)
+            ProfileAction("귀가 설정") { settingsPanel = "귀가 설정" }
+        }
+    }
     if (showTimeout) {
     AlertDialog(
         onDismissRequest = { showTimeout = false },
@@ -64,7 +77,13 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
         dismissButton = { TextButton(onClick = { showTimeout = false }) { Text("취소") } },
     )
     }
-        Text("AI 위험 감지", color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    val panel = settingsPanel
+    if (panel != null && !showTimeout) AlertDialog(
+        onDismissRequest = { settingsPanel = null },
+        title = { Text(panel) },
+        confirmButton = { TextButton(onClick = { settingsPanel = null }) { Text("완료") } },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (panel == "AI 위험 감지") {
         Surface(
             color = Color.White,
             shape = RoundedCornerShape(16.dp),
@@ -105,7 +124,7 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
             }
         }
         Text("설정은 이 기기에만 저장됩니다. 실제 AI 감지는 아직 제공되지 않습니다.", color = TextMuted, fontSize = 12.sp)
-        Text("귀가 설정", color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        } else {
         Surface(
             color = Color.White,
             shape = RoundedCornerShape(16.dp),
@@ -125,11 +144,15 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
                     if (hasLocationPermission) "위치 ›" else "허용된 권한 없음 ›",
                     valueColor = if (hasLocationPermission) SafeGreen else TextMuted,
                 ) {
+                    settingsPanel = null
                     onSettingsClick()
                 }
             }
         }
-        WatchConnectionCard()
+        }
+        } },
+    )
+    WatchConnectionCard()
 }
 
 private enum class WatchConnectionStatus(val label: String) {

@@ -39,6 +39,7 @@ import com.kakao.vectormap.route.RouteLineStyles
 import com.kakao.vectormap.route.RouteLineStylesSet
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -89,6 +90,17 @@ fun SafePathKakaoMapView(
     val latestDestination by rememberUpdatedState(destinationPoint)
     val latestFacilityStatus by rememberUpdatedState(onFacilityStatus)
     val mapView = remember(context) { MapView(context) }
+    val mapBackend = remember(context) { com.example.safepath_test1.api.MapBackend(context) }
+    val facilityCache = remember { mutableMapOf<Pair<Int, Int>, Pair<Long, List<com.example.safepath_test1.api.ServerFacility>>>() }
+    var facilityCacheTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (facilityCache.values.any { now - it.first >= 5 * 60_000L }) facilityCacheTick++
+        }
+    }
 
     var kakaoMap by remember { mutableStateOf<KakaoMap?>(null) }
     var hasCentered by remember { mutableStateOf(false) }
@@ -123,6 +135,7 @@ fun SafePathKakaoMapView(
                 override fun getZoomLevel(): Int = 16
 
                 override fun onMapReady(map: KakaoMap) {
+                    facilityCenter = latestCurrentLocation ?: latestFallback ?: latestDestination ?: SeoulFallback
                     kakaoMap = map
                     map.setOnCameraMoveEndListener { _, position, _ ->
                         facilityCenter = GeoPoint(position.position.latitude, position.position.longitude)
@@ -171,7 +184,7 @@ fun SafePathKakaoMapView(
         if (hasLocationPermission && currentLocation != null) {
             layer.addLabel(
                 LabelOptions.from(LatLng.from(currentLocation.latitude, currentLocation.longitude))
-                    .setStyles(createDotBitmap(22, Color.parseColor(currentMarkerColor), 4))
+                    .setStyles(locationMarkerBitmap(context, false))
             )
         }
     }
@@ -199,18 +212,19 @@ fun SafePathKakaoMapView(
         originPoint?.let { marker(it, "출발지", Color.DKGRAY) }
         viewerLocation?.let { marker(it, "내 위치", Color.rgb(36, 94, 175)) }
         if (originPoint != null && destinationPoint != null) {
-            marker(destinationPoint, "목적지", Color.rgb(27, 73, 101))
+            layer.addLabel(LabelOptions.from(LatLng.from(destinationPoint.latitude, destinationPoint.longitude))
+                .setStyles(locationMarkerBitmap(context, true)))
             return@LaunchedEffect
         }
         destinationPoint?.let { point ->
             layer.addLabel(
                 LabelOptions.from(LatLng.from(point.latitude, point.longitude))
-                    .setStyles(createDotBitmap(26, Color.parseColor("#1B4965"), 5))
+                    .setStyles(locationMarkerBitmap(context, true))
             )
         }
     }
 
-    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry) {
+    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry, facilityCacheTick) {
         val manager = kakaoMap?.labelManager ?: return@LaunchedEffect
         val types = listOf(
             Triple(com.example.safepath_test1.location.FacilityType.CCTV, CctvLayerId, "marker_cctv.png"),
@@ -225,20 +239,37 @@ fun SafePathKakaoMapView(
         }
         val otherLayer = manager.getLodLayer("safepath-other-facilities")
             ?: manager.addLodLayer(LabelLayerOptions.from("safepath-other-facilities").setLodRadius(45f).setZOrder(5_000))
-        layers.forEach { (_, layer, _) -> layer.setVisible(showSafetyFacilities); layer.removeAll() }
+        layers.forEach { (_, layer, _) -> layer.setVisible(showSafetyFacilities) }
         otherLayer?.setVisible(showSafetyFacilities)
-        otherLayer?.removeAll()
         if (!showSafetyFacilities) return@LaunchedEffect
+        val cacheKey = facilityLatitudeBucket to facilityLongitudeBucket
+        val now = android.os.SystemClock.elapsedRealtime()
+        facilityCache.entries.removeAll { now - it.value.first >= 5 * 60_000L }
         val facilities = try {
-            val response = com.example.safepath_test1.api.MapBackend(context).facilities(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
-            check(response.mode == "MARKER") { "Unexpected facility response mode" }
-            response.facilities
+            if (!facilityCache.containsKey(cacheKey)) {
+                var response: com.example.safepath_test1.api.ServerFacilities? = null
+                for (attempt in 0..2) {
+                    try {
+                        response = mapBackend.facilities(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
+                        break
+                    } catch (error: java.io.IOException) {
+                        if (attempt == 2) throw error
+                        kotlinx.coroutines.delay(500L * (attempt + 1))
+                    }
+                }
+                val result = checkNotNull(response)
+                check(result.mode == "MARKER") { "Unexpected facility response mode" }
+                facilityCache[cacheKey] = android.os.SystemClock.elapsedRealtime() to result.facilities
+            }
+            facilityCache.values.asSequence().flatMap { it.second.asSequence() }.distinctBy { it.id }.toList()
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) {
             Log.w(MapTag, "안전시설 조회 실패", e)
             types.forEach { (type, _, _) -> latestFacilityStatus(type, false) }
             return@LaunchedEffect
         }
+        layers.forEach { (_, layer, _) -> layer.removeAll() }
+        otherLayer?.removeAll()
         layers.forEach { (type, layer, icon) ->
             latestFacilityStatus(type, true)
             val style = facilityMarkerStyle(context, icon)
@@ -256,13 +287,34 @@ fun SafePathKakaoMapView(
         }
         // Preserve visibility for every server type, including newly introduced ones.
         val knownTypes = setOf("CCTV", "SECURITY_LIGHT", "EMERGENCY_CALL_BOX", "POLICE", "FIRE")
+        val guardianStoreStyle = facilityMarkerStyle(context, "사랑의 집 지도 핀 아이콘.png")
+        val otherStyle = createDotBitmap(30, Color.parseColor("#666666"), 3)
         val otherLabels = facilities.filter { it.facilityType !in knownTypes && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
             .map { facility ->
-                val color = if (facility.facilityType == "SAFETY_GUARDIAN_STORE") "#6A3FB5" else "#666666"
-                LabelOptions.from(LatLng.from(facility.latitude, facility.longitude))
-                    .setStyles(createDotBitmap(30, Color.parseColor(color), 3))
+                val label = LabelOptions.from(LatLng.from(facility.latitude, facility.longitude))
+                if (facility.facilityType == "SAFETY_GUARDIAN_STORE") label.setStyles(guardianStoreStyle)
+                else label.setStyles(otherStyle)
             }
         if (otherLabels.isNotEmpty()) otherLayer?.addLodLabels(otherLabels)
+
+        // 다음 이동에서 기다리는 시간을 줄이도록 현재 위치 주변을 미리 조회한다.
+        kotlinx.coroutines.coroutineScope {
+            listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1).forEach { (latOffset, lngOffset) ->
+                val nearbyKey = (facilityLatitudeBucket + latOffset) to (facilityLongitudeBucket + lngOffset)
+                if (!facilityCache.containsKey(nearbyKey)) launch {
+                    try {
+                        val response = mapBackend.facilities(nearbyKey.first / 100.0, nearbyKey.second / 100.0)
+                        if (response.mode == "MARKER") {
+                            facilityCache[nearbyKey] = android.os.SystemClock.elapsedRealtime() to response.facilities
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.d(MapTag, "주변 안전시설 사전 조회 실패", error)
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(
@@ -330,6 +382,24 @@ fun SafePathKakaoMapView(
         val segment = RouteLineSegment.from(points, stylesSet.getStyles(0))
         layer.addRouteLine(RouteLineOptions.from(segment).setStylesSet(stylesSet))
     }
+}
+
+private fun locationMarkerBitmap(context: android.content.Context, destination: Boolean): Bitmap {
+    val source = context.assets.open("location_destination_markers.png").use { BitmapFactory.decodeStream(it) }
+    val left = if (destination) 0.54f else 0.10f
+    val top = if (destination) 0.06f else 0.12f
+    val right = if (destination) 0.83f else 0.49f
+    val bottom = if (destination) 0.98f else 0.94f
+    val x = (source.width * left).toInt()
+    val y = (source.height * top).toInt()
+    val cropped = Bitmap.createBitmap(source, x, y, (source.width * right).toInt() - x, (source.height * bottom).toInt() - y)
+    val density = context.resources.displayMetrics.density
+    val height = ((if (destination) 36 else 28) * density).toInt()
+    val width = (height.toFloat() * cropped.width / cropped.height).toInt().coerceAtLeast(1)
+    val result = Bitmap.createScaledBitmap(cropped, width, height, true)
+    if (cropped !== result && cropped !== source) cropped.recycle()
+    if (source !== result) source.recycle()
+    return result
 }
 
 private fun parseRoutePoints(geoJson: String?): List<LatLng> {

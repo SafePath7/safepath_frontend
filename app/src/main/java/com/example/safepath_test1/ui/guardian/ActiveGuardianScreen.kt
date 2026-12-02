@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Refresh
@@ -36,7 +37,7 @@ import com.example.safepath_test1.wear.haversineMeters
 private data class ActiveGuardianSession(val id: String, val name: String, val startedAt: String, val canViewStatus: Boolean, val status: String? = null)
 
 @Composable
-fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = Modifier) {
+fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val uid = FirebaseAuth.getInstance().currentUser?.uid
     var revision by remember { mutableIntStateOf(0) }
@@ -135,10 +136,14 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
     val selected = rows.firstOrNull { it.id == selectedId }
     if (selected != null) {
         BackHandler { selectedId = null }
-        ActiveGuardianDetail(selected, viewerLocation, notice ?: lastSos, live, { live = it }, onBack = { selectedId = null }, modifier = modifier)
+        Box(modifier.fillMaxSize()) {
+            ActiveGuardianDetail(selected, viewerLocation, notice ?: lastSos, live, { live = it }, onBack = { selectedId = null }, modifier = Modifier.fillMaxSize())
+            GuardianBackButton(onBack = { selectedId = null }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp))
+        }
         return
     }
-    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    Box(modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("보호", style = MaterialTheme.typography.headlineLarge, color = TextMain)
@@ -186,6 +191,15 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                 }
             }
         }
+    }
+    GuardianBackButton(onBack = onBack, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp))
+    }
+}
+
+@Composable
+private fun GuardianBackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    FloatingActionButton(onClick = onBack, modifier = modifier.size(56.dp), shape = CircleShape, containerColor = SafeBlue, contentColor = Color.White) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로가기")
     }
 }
 

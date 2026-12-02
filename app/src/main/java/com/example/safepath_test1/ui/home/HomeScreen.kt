@@ -241,12 +241,7 @@ fun HomeScreen(
             else -> multiRouteResult?.recommendedRoute
         }
 
-    val activeRouteColor =
-        when (routeType) {
-            RouteType.Safe.name -> "#1B4965"
-            RouteType.Shortest.name -> "#9AA5AF"
-            else -> "#5FA8D3"
-        }
+    val activeRouteColor = "#1769E0"
 
     val sessionLine = remember(sessionRoute) {
         sessionRoute?.let { route ->
@@ -337,9 +332,9 @@ fun HomeScreen(
                                 it to "#9AA5AF"
                             },
                             multiRouteResult?.recommendedRoute?.geoJsonLineString?.let {
-                                it to "#5FA8D3"
+                                it to "#9AA5AF"
                             },
-                            multiRouteResult?.safeRoute?.geoJsonLineString?.let { it to "#1B4965" },
+                            multiRouteResult?.safeRoute?.geoJsonLineString?.let { it to "#9AA5AF" },
                         )
                         .filterNot { it.first == activeRoute?.geoJsonLineString }
                 else emptyList(),
@@ -516,7 +511,7 @@ fun HomeScreen(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            bottom = if (stage == "routes") 92.dp else 80.dp,
+                            bottom = 104.dp,
                         ),
                 shape = FloatingPanelShape,
                 color = Color.White,
