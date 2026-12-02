@@ -153,6 +153,7 @@ fun ProfileScreen(
             }
         }
         ProfileDetectionSettings(hasLocationPermission, onSettingsClick = { showSettings = true })
+        VoiceProfileCard()
         Button(
             onClick = onSosClick,
             modifier = Modifier.fillMaxWidth(0.5f).align(Alignment.CenterHorizontally),

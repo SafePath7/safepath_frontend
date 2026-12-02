@@ -61,7 +61,11 @@ fun SafePathApp() {
     var permissionRevision by remember { mutableIntStateOf(0) }
     val startupPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissionRevision++ }
     LaunchedEffect(Unit) {
-        val requested = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val requested = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.RECORD_AUDIO,
+        )
         if (android.os.Build.VERSION.SDK_INT >= 33) requested.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = requested.filter { ContextCompat.checkSelfPermission(permissionContext, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) startupPermissions.launch(missing.toTypedArray())
