@@ -20,6 +20,7 @@ data class FriendsUiState(
     val isLoading: Boolean = false,
     val isSubmitting: Boolean = false,
     val error: String? = null,
+    val notice: String? = null,
     val invite: CreatedFriendInvite? = null,
 )
 
@@ -95,7 +96,27 @@ class FriendsViewModel(application: Application, private val repository: Friends
         submissionId = java.util.UUID.randomUUID().toString()
     }
 
-    fun respond(id: String, action: String) = mutate { repository.respond(id, action) }
+    fun respond(id: String, action: String) {
+        val uid = accountId ?: return
+        mutate {
+            val result = repository.respond(id, action)
+            if (accountId == uid && auth.currentUser?.uid == uid) {
+                state.update { current ->
+                    current.copy(
+                        notice = if (result == FriendRequestResult.ALREADY_CONNECTED) "이미 등록된 친구입니다." else null,
+                        received = if (action == "accept" || action == "reject") {
+                            current.received.filterNot { it.id == id }
+                        } else current.received,
+                        sent = if (action == "cancel") current.sent.filterNot { it.id == id } else current.sent,
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeNotice() {
+        state.update { it.copy(notice = null) }
+    }
 
     fun clearError() {
         state.update { it.copy(error = null) }

@@ -30,11 +30,13 @@ data class CreatedFriendInvite(
     val senderName: String,
 )
 
+enum class FriendRequestResult { PROCESSED, ALREADY_CONNECTED }
+
 interface FriendsDataSource {
     val isConfigured: Boolean
     suspend fun load(): FriendsSnapshot
     suspend fun create(submissionId: String): CreatedFriendInvite
-    suspend fun respond(id: String, action: String)
+    suspend fun respond(id: String, action: String): FriendRequestResult
 }
 
 class FriendsRepository(private val context: Context) : FriendsDataSource {
@@ -100,20 +102,34 @@ class FriendsRepository(private val context: Context) : FriendsDataSource {
         )
     }
 
-    override suspend fun respond(id: String, action: String) {
+    override suspend fun respond(id: String, action: String): FriendRequestResult {
         require(action in listOf("accept", "reject", "cancel", "disconnect"))
         require(Regex("[a-zA-Z0-9_-]{1,128}").matches(id))
-        request("POST", "/requests/$id/$action", JSONObject())
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: error("로그인이 필요합니다.")
+        try {
+            request("POST", "/requests/$id/$action", JSONObject(), expectedUid = uid)
+            return FriendRequestResult.PROCESSED
+        } catch (error: FriendsRequestException) {
+            if (action != "accept" || error.status != 409 || error.message != "이미 연결된 친구입니다.") {
+                throw error
+            }
+            check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "계정이 변경되었습니다. 다시 시도해 주세요." }
+            // Close the duplicate pending request. The existing friendship remains connected.
+            request("POST", "/requests/$id/reject", JSONObject(), expectedUid = uid)
+            return FriendRequestResult.ALREADY_CONNECTED
+        }
     }
 
     private suspend fun request(
         method: String,
         path: String,
         body: JSONObject? = null,
+        expectedUid: String? = null,
     ): JSONObject {
         check(isConfigured) { "친구 요청 서버가 아직 연결되지 않았습니다." }
         check(URI(baseUrl).scheme == "https") { "친구 요청 서버 주소는 HTTPS여야 합니다." }
         val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
+        check(expectedUid == null || user.uid == expectedUid) { "계정이 변경되었습니다. 다시 시도해 주세요." }
         val token = user.idToken()
         return withContext(Dispatchers.IO) {
             val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
@@ -143,7 +159,7 @@ class FriendsRepository(private val context: Context) : FriendsDataSource {
                 val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 val result = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
                 if (status !in 200..299)
-                    error(result.optString("error", "친구 요청 처리에 실패했습니다. ($status)"))
+                    throw FriendsRequestException(status, result.optString("error", "친구 요청 처리에 실패했습니다. ($status)"))
                 check(FirebaseAuth.getInstance().currentUser?.uid == user.uid) {
                     "계정이 변경되었습니다. 다시 시도해 주세요."
                 }
@@ -154,6 +170,8 @@ class FriendsRepository(private val context: Context) : FriendsDataSource {
         }
     }
 }
+
+private class FriendsRequestException(val status: Int, message: String) : IllegalStateException(message)
 
 private suspend fun FirebaseUser.idToken(): String = suspendCancellableCoroutine { continuation ->
     getIdToken(false)

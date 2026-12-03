@@ -116,11 +116,11 @@ fun HomeScreen(
     currentLocation: GeoPoint?,
     locationUpdatedAt: Long?,
     hasLocationPermission: Boolean,
-    testJourneyActive: Boolean,
-    testJourneyPending: Boolean,
+    journeyActive: Boolean,
+    journeyPending: Boolean,
     sessionRoute: com.example.safepath_test1.api.SelectedRouteBody?,
-    onTestJourneyStart: (com.example.safepath_test1.location.RouteResult?, String, String, List<String>, Double?, Double?, Double?, Double?, String) -> Unit,
-    onTestJourneyEnd: () -> Unit,
+    onJourneyStart: (com.example.safepath_test1.location.RouteResult?, String, String, List<String>, Double?, Double?, Double?, Double?, String) -> Unit,
+    onJourneyEnd: () -> Unit,
     origin: PlaceSelection,
     destination: PlaceSelection,
     onOriginChanged: (PlaceSelection) -> Unit,
@@ -161,12 +161,12 @@ fun HomeScreen(
     var showJourneyEnd by remember { mutableStateOf(false) }
     var showSessionRecoveryEnd by remember { mutableStateOf(false) }
     val recoveryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK && testJourneyActive && !testJourneyPending) onTestJourneyEnd()
+        if (result.resultCode == android.app.Activity.RESULT_OK && journeyActive && !journeyPending) onJourneyEnd()
     }
     var endPin by remember { mutableStateOf("") }
     var endPinError by remember { mutableStateOf(false) }
     var endPinFailures by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(testJourneyActive) { if (!testJourneyActive) endPinFailures = 0 }
+    LaunchedEffect(journeyActive) { if (!journeyActive) endPinFailures = 0 }
     var endAuthenticating by remember { mutableStateOf(false) }
     var endAuthenticationCancellation by remember { mutableStateOf<android.os.CancellationSignal?>(null) }
     val endAuthenticationScopeActive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
@@ -195,7 +195,7 @@ fun HomeScreen(
         keyboardController?.hide()
         stage = "search"
     }
-    BackHandler(enabled = stage != "search") { if (!testJourneyActive) returnToSearch() }
+    BackHandler(enabled = stage != "search") { if (!journeyActive) returnToSearch() }
     val multiRouteResult = uiState.routes
     val isRouteLoading = uiState.isRouteLoading
     val routeError = uiState.routeError
@@ -213,7 +213,7 @@ fun HomeScreen(
 
     // 출발지·목적지 변경 시 경로를 다시 조회하고 워치 상태도 함께 갱신한다.
     LaunchedEffect(origin, destination, destinationConfirmation) {
-        if (testJourneyActive) {
+        if (journeyActive) {
             stage = "navigation"
             return@LaunchedEffect
         }
@@ -283,8 +283,8 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(testJourneyActive) {
-        if (testJourneyActive) stage = "navigation"
+    LaunchedEffect(journeyActive) {
+        if (journeyActive) stage = "navigation"
         else if (stage == "navigation") stage = "departure"
     }
 
@@ -297,17 +297,17 @@ fun HomeScreen(
             } ?: "—",
             route = activeRoute,
             onBack = { stage = "routes" },
-            testJourneyActive = testJourneyActive,
-            testJourneyPending = testJourneyPending,
-            onTestJourneyStart = { names, pin ->
+            journeyActive = journeyActive,
+            journeyPending = journeyPending,
+            onJourneyStart = { names, pin ->
                 val prepared = runCatching { com.example.safepath_test1.session.JourneyEndAuth.setEndPin(pin) }.isSuccess
                 if (prepared) {
-                    onTestJourneyStart(activeRoute, origin.name, destination.name, names, origin.latitude, origin.longitude, destination.latitude, destination.longitude, routeType)
+                    onJourneyStart(activeRoute, origin.name, destination.name, names, origin.latitude, origin.longitude, destination.latitude, destination.longitude, routeType)
                 } else {
                     Toast.makeText(context, "종료 비밀번호를 안전하게 설정할 수 없습니다.", Toast.LENGTH_LONG).show()
                 }
             },
-            onTestJourneyEnd = onTestJourneyEnd,
+            onJourneyEnd = onJourneyEnd,
             modifier = modifier.padding(bottom = 88.dp),
         )
         return
@@ -737,7 +737,7 @@ fun HomeScreen(
                     java.util.Date(System.currentTimeMillis() + (it.remainingSeconds * 1000).toLong())
                 )
             }
-            Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).padding(bottom = 88.dp), shape = RoundedCornerShape(16.dp), color = Color.White) {
+            Surface(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 104.dp), shape = RoundedCornerShape(16.dp), color = Color.White) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(sessionRoute?.destinationName?.takeIf { it.isNotBlank() } ?: "안전귀가 중", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(if (progress != null) "남은 거리 ${formatDistance(progress.remainingMeters.toInt())} · 도착 예정 ${arrival}" else if (currentLocation == null) "현재 위치를 확인하고 있어요" else "경로 정보를 확인할 수 없어요", color = TextMuted, style = MaterialTheme.typography.bodyMedium)
@@ -753,11 +753,11 @@ fun HomeScreen(
                             val challenge = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
                             endAuthenticating = true
                             endAuthenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(activity, alias, challenge,
-                                onSigned = { if (endAuthenticationScopeActive.get()) { endAuthenticating = false; onTestJourneyEnd() } },
+                                onSigned = { if (endAuthenticationScopeActive.get()) { endAuthenticating = false; onJourneyEnd() } },
                                 onFallback = { if (endAuthenticationScopeActive.get()) { endAuthenticating = false; showSessionRecoveryEnd = true } })
                         } else if (com.example.safepath_test1.session.JourneyEndAuth.isAvailable) showJourneyEnd = true
                         else showSessionRecoveryEnd = true
-                    }, enabled = !testJourneyPending && !endAuthenticating, modifier = Modifier.fillMaxWidth()) { Text("안전귀가 종료") }
+                    }, enabled = !journeyPending && !endAuthenticating, modifier = Modifier.fillMaxWidth()) { Text("안전귀가 종료") }
                 }
             }
         }
@@ -765,7 +765,7 @@ fun HomeScreen(
             onDismissRequest = { showSessionRecoveryEnd = false },
             title = { Text("귀가 세션 종료") },
             text = { Text("기기 화면 잠금을 확인한 뒤 안전귀가를 종료할 수 있어요.") },
-            confirmButton = { androidx.compose.material3.TextButton(enabled = !testJourneyPending, onClick = {
+            confirmButton = { androidx.compose.material3.TextButton(enabled = !journeyPending, onClick = {
                 val manager = context.getSystemService(android.app.KeyguardManager::class.java)
                 val intent = manager?.createConfirmDeviceCredentialIntent("안전귀가 종료", "화면 잠금을 확인해 주세요")
                 if (intent == null) Toast.makeText(context, "기기 설정에서 화면 잠금을 먼저 설정해 주세요.", Toast.LENGTH_LONG).show()
@@ -789,8 +789,8 @@ fun HomeScreen(
                 if (endPinError) Text(if (endPinFailures >= 5) "비밀번호가 5회 이상 일치하지 않았습니다. 다시 확인해 주세요." else "비밀번호가 일치하지 않습니다. ($endPinFailures/5)")
                 }
             },
-            confirmButton = { androidx.compose.material3.TextButton(enabled = !testJourneyPending && endPin.length == 4, onClick = {
-                if (com.example.safepath_test1.session.JourneyEndAuth.verifyEndPin(endPin)) { showJourneyEnd = false; endPin = ""; endPinFailures = 0; onTestJourneyEnd() } else { endPinFailures++; endPinError = true }
+            confirmButton = { androidx.compose.material3.TextButton(enabled = !journeyPending && endPin.length == 4, onClick = {
+                if (com.example.safepath_test1.session.JourneyEndAuth.verifyEndPin(endPin)) { showJourneyEnd = false; endPin = ""; endPinFailures = 0; onJourneyEnd() } else { endPinFailures++; endPinError = true }
             }) { Text("종료") } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { showJourneyEnd = false }) { Text("취소") } },
         )

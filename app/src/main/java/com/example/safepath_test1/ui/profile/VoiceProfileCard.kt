@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
@@ -11,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -37,6 +39,7 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType
@@ -47,6 +50,8 @@ import okhttp3.RequestBody
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
+
+private const val RecordingSeconds = 10
 
 @Composable
 internal fun VoiceProfileCard() {
@@ -59,6 +64,7 @@ internal fun VoiceProfileCard() {
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
     var recordingStartedAt by remember { mutableLongStateOf(0L) }
+    var secondsLeft by remember { mutableIntStateOf(RecordingSeconds) }
     var deleteDialog by remember { mutableStateOf(false) }
     var recordingDialog by remember { mutableStateOf(false) }
 
@@ -79,9 +85,10 @@ internal fun VoiceProfileCard() {
                 next.prepare()
                 next.start()
                 recordingFile = file
-                recordingStartedAt = android.os.SystemClock.elapsedRealtime()
+                recordingStartedAt = SystemClock.elapsedRealtime()
+                secondsLeft = RecordingSeconds
                 recorder = next
-                message = "평소 말하듯 20~30초 동안 말씀해 주세요."
+                message = null
             } catch (error: Exception) {
                 next.release()
                 file.delete()
@@ -92,6 +99,7 @@ internal fun VoiceProfileCard() {
         }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!recordingDialog) return@rememberLauncherForActivityResult
         if (granted) startRecording() else message = "목소리 등록에는 마이크 권한이 필요합니다."
     }
     DisposableEffect(Unit) {
@@ -105,6 +113,53 @@ internal fun VoiceProfileCard() {
             registered = backend.voiceProfile().registered
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { message = "등록 상태를 확인하지 못했습니다." }
+    }
+
+    LaunchedEffect(recorder) {
+        val active = recorder ?: return@LaunchedEffect
+        val deadline = recordingStartedAt + RecordingSeconds * 1000L
+        var remaining = deadline - SystemClock.elapsedRealtime()
+        while (remaining > 0) {
+            secondsLeft = ((remaining + 999) / 1000).toInt()
+            delay((remaining - 1) % 1000 + 1)
+            remaining = deadline - SystemClock.elapsedRealtime()
+        }
+        val file = recordingFile
+        val stopped = runCatching { active.stop() }.isSuccess
+        active.release()
+        recorder = null
+        if (!stopped || file == null) {
+            file?.delete()
+            recordingFile = null
+            message = "녹음을 저장하지 못했습니다. 다시 시도해 주세요."
+        } else {
+            recordingDialog = false
+            busy = true
+            scope.launch {
+                try {
+                    val base = checkedAccountBaseUrl(context.getString(R.string.safepath_ai_base_url), BuildConfig.DEBUG)
+                    val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
+                    val token = user.getIdToken(false).await().token ?: error("로그인을 확인해 주세요.")
+                    val result = withContext(Dispatchers.IO) {
+                        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+                            .addFormDataPart("file", "voice.m4a", RequestBody.create(MediaType.parse("audio/mp4"), file)).build()
+                        val request = Request.Builder().url(base.trimEnd('/') + "/api/ai/voice-profiles")
+                            .header("Authorization", "Bearer $token").post(body).build()
+                        OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
+                            val json = response.body()?.string().orEmpty()
+                            if (!response.isSuccessful) error("등록 실패 (서버 응답 ${response.code()}). 녹음을 확인하고 다시 시도해 주세요.")
+                            JSONObject(json).optString("saved_to")
+                        }
+                    }
+                    check(FirebaseAuth.getInstance().currentUser?.uid == user.uid) { "로그인 계정이 변경되었습니다." }
+                    check(result == "backend:created" || result == "backend:updated") { "서버에 목소리 정보가 저장되지 않았습니다." }
+                    registered = true
+                    message = "목소리 정보가 저장되었습니다."
+                } catch (error: CancellationException) { throw error }
+                catch (error: Exception) { message = error.message ?: "등록하지 못했습니다." }
+                finally { file.delete(); recordingFile = null; busy = false }
+            }
+        }
     }
 
     Surface(
@@ -157,6 +212,11 @@ internal fun VoiceProfileCard() {
                 initialValue = 0.65f, targetValue = 1f,
                 animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "pulse",
             )
+            val progress by animateFloatAsState(
+                targetValue = 1f - secondsLeft.toFloat() / RecordingSeconds,
+                animationSpec = tween(350),
+                label = "recordingProgress",
+            )
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(54.dp)) {
                     listOf(18, 30, 44, 30, 18).forEachIndexed { index, height ->
@@ -164,7 +224,7 @@ internal fun VoiceProfileCard() {
                             .background(Brush.verticalGradient(listOf(Color(0xFF806CFF), Color(0xFF53CFEA))), CircleShape))
                     }
                 }
-                Text(if (recorder != null) "듣고 있어요" else "아래 문장을 읽어 주세요", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                Text(if (recorder != null) "녹음 중 · ${secondsLeft}초 남음" else "아래 문장을 읽어 주세요", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                 Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Text(
                         "안녕하세요, 오늘도 안전하게 집으로 돌아가고 있어요.",
@@ -173,57 +233,23 @@ internal fun VoiceProfileCard() {
                         textAlign = TextAlign.Center,
                     )
                 }
-                Text("20초 이상 천천히 반복해서 읽어 주세요.", color = TextMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                if (recorder != null) LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("10초 동안 평소 말하듯 읽어 주세요. 녹음은 자동으로 끝나요.", color = TextMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
-                Button(enabled = !busy, onClick = {
+                Button(enabled = !busy && recorder == null, onClick = {
                     val active = recorder
                     if (active == null) {
                         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                             startRecording()
                         } else permission.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        val elapsed = android.os.SystemClock.elapsedRealtime() - recordingStartedAt
-                        val file = recordingFile
-                        val stopped = runCatching { active.stop() }.isSuccess
-                        active.release()
-                        recorder = null
-                        if (!stopped || file == null || elapsed < 20_000) {
-                            file?.delete()
-                            recordingFile = null
-                            message = "20초 이상 녹음한 뒤 다시 시도해 주세요."
-                        } else {
-                            recordingDialog = false
-                            busy = true
-                            scope.launch {
-                                try {
-                                    val base = checkedAccountBaseUrl(context.getString(R.string.safepath_ai_base_url), BuildConfig.DEBUG)
-                                    val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
-                                    val token = user.getIdToken(false).await().token ?: error("로그인을 확인해 주세요.")
-                                    val result = withContext(Dispatchers.IO) {
-                                        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-                                            .addFormDataPart("file", "voice.m4a", RequestBody.create(MediaType.parse("audio/mp4"), file)).build()
-                                        val request = Request.Builder().url(base.trimEnd('/') + "/api/ai/voice-profiles")
-                                            .header("Authorization", "Bearer $token").post(body).build()
-                                        OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
-                                            val json = response.body()?.string().orEmpty()
-                                            if (!response.isSuccessful) error("등록 실패 (서버 응답 ${response.code()}). 녹음을 확인하고 다시 시도해 주세요.")
-                                            JSONObject(json).optString("saved_to")
-                                        }
-                                    }
-                                    check(FirebaseAuth.getInstance().currentUser?.uid == user.uid) { "로그인 계정이 변경되었습니다." }
-                                    check(result == "backend:created" || result == "backend:updated") { "서버에 목소리 정보가 저장되지 않았습니다." }
-                                    registered = true
-                                    message = "목소리 정보가 저장되었습니다."
-                                } catch (error: CancellationException) { throw error }
-                                catch (error: Exception) { message = error.message ?: "등록하지 못했습니다." }
-                                finally { file.delete(); recordingFile = null; busy = false }
-                            }
-                        }
                     }
-                }) { Text(if (recorder != null) "녹음 완료" else "녹음 시작") }
+                }) { Text(if (recorder != null) "녹음 중" else "녹음 시작") }
         },
         dismissButton = {
             TextButton(onClick = {

@@ -51,12 +51,6 @@ val backendApiBaseUrl = providers.gradleProperty("SAFEPATH_API_BASE_URL")
 val aiApiBaseUrl = providers.gradleProperty("SAFEPATH_AI_BASE_URL")
     .orElse(localProperties.getProperty("SAFEPATH_AI_BASE_URL") ?: "").get().trim().trimEnd('/')
 
-// 디버그 전용 로컬 테스트 설정. 운영 빌드에는 전달하지 않는다.
-val testServerUrl = localProperties.getProperty("SAFEPATH_TEST_URL", "").trim()
-val testServerToken = localProperties.getProperty("SAFEPATH_TEST_TOKEN", "").trim()
-require(testServerUrl.matches(Regex("[A-Za-z0-9:/._-]*"))) { "Invalid SAFEPATH_TEST_URL" }
-require(testServerToken.matches(Regex("[A-Za-z0-9_-]*"))) { "Invalid SAFEPATH_TEST_TOKEN" }
-
 android {
     namespace = "com.example.safepath_test1"
     compileSdk {
@@ -76,20 +70,14 @@ android {
         resValue("string", "kakao_native_app_key", kakaoNativeAppKey)
         resValue("string", "friends_api_base_url", friendsApiBaseUrl)
         resValue("string", "safepath_ai_base_url", aiApiBaseUrl)
-        resValue("string", "public_data_api_key", localProperties.getProperty("PUBLIC_DATA_API_KEY", "").trim())
-        resValue("string", "safemap_api_key", localProperties.getProperty("SAFEMAP_API_KEY", "").trim().replace("\"", ""))
     }
 
     buildTypes {
         debug {
             resValue("string", "safepath_api_base_url", backendApiBaseUrl.ifBlank { "http://10.0.2.2:8080" })
-            resValue("string", "safepath_test_url", testServerUrl)
-            resValue("string", "safepath_test_token", testServerToken)
         }
         release {
             resValue("string", "safepath_api_base_url", backendApiBaseUrl)
-            resValue("string", "safepath_test_url", "")
-            resValue("string", "safepath_test_token", "")
             optimization {
                 enable = true
             }
@@ -121,8 +109,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("com.kakao.maps.open:android:2.15.2")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     // 파이어베이스

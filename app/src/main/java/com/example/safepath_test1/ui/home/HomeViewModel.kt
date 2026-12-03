@@ -24,7 +24,6 @@ data class HomeUiState(
     val routes: MultiRouteResult? = null,
     val isRouteLoading: Boolean = false,
     val routeError: String? = null,
-    val routeNotice: String? = null,
     val places: List<KakaoPlace> = emptyList(),
     val isPlaceSearchLoading: Boolean = false,
     val placeSearchError: String? = null,
@@ -92,7 +91,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     routes = null,
                     isRouteLoading = false,
                     routeError = null,
-                    routeNotice = null,
                 )
             }
             return
@@ -104,7 +102,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         routes = null,
                         isRouteLoading = true,
                         routeError = null,
-                        routeNotice = null,
                     )
                 }
                 try {
@@ -122,7 +119,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             routes = result,
                             isRouteLoading = false,
                             routeError = result.errorMessage,
-                            routeNotice = result.noticeMessage,
                         )
                     }
                 } catch (exception: CancellationException) {

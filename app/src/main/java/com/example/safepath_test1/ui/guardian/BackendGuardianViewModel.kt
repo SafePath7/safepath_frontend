@@ -12,6 +12,7 @@ import com.example.safepath_test1.api.RiskEventDetail
 import com.example.safepath_test1.api.RiskMedia
 import com.example.safepath_test1.api.RiskEventRequest
 import com.example.safepath_test1.api.accountErrorMessage
+import com.example.safepath_test1.api.clearResolvedGuardianNotifications
 import com.example.safepath_test1.friends.cacheServerGuardians
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,6 +38,7 @@ import retrofit2.HttpException
 data class BackendGuardianState(
     val rows: List<GuardianRegistration> = emptyList(),
     val myId: Long? = null,
+    val guardianIdsByFriend: Map<String, Long> = emptyMap(),
     val busy: Boolean = false,
     val error: String? = null,
     val events: List<RiskEventDetail>? = null,
@@ -55,6 +58,7 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     private var accountUid: String? = null
+    private val friendLinks = application.getSharedPreferences("friend_guardian_links", Application.MODE_PRIVATE)
     private val sessions = application.getSharedPreferences("backend_sessions", Application.MODE_PRIVATE)
     private val listener = FirebaseAuth.AuthStateListener { firebase ->
         val uid = firebase.currentUser?.uid
@@ -75,6 +79,8 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
             catch (error: CancellationException) { throw error }
             catch (_: Exception) { false }
         check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+        mutableState.update { it.copy(myId = account.userId, rows = registrations) }
+        clearResolvedGuardianNotifications(getApplication(), uid, account.userId, registrations)
         cacheServerGuardians(getApplication(), uid, registrations.filter {
             it.userId == account.userId && it.status == "ACCEPTED"
         }.map { GuardianItem(it.id.toString(), it.guardianName, "보호자", "") })
@@ -87,7 +93,13 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
                 sessionId = null
             }
         }
-        mutableState.update { it.copy(myId = account.userId, rows = registrations, sessionId = sessionId, isAdmin = isAdmin) }
+        val prefix = "$uid:"
+        val linkedIds = friendLinks.all.mapNotNull { (key, value) ->
+            if (key.startsWith(prefix) && value is Long) key.removePrefix(prefix) to value else null
+        }.toMap()
+        mutableState.update {
+            it.copy(myId = account.userId, rows = registrations, guardianIdsByFriend = linkedIds, sessionId = sessionId, isAdmin = isAdmin)
+        }
     }
 
     private fun perform(action: suspend (String) -> Unit) {
@@ -109,13 +121,37 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun refresh() = perform { load(it) }
+    fun consumeNotice() = mutableState.update { it.copy(notice = null) }
     fun changeGuardianInput(value: String) { mutableState.update { it.copy(guardianInput = value.filter(Char::isDigit)) } }
-    fun requestGuardian(id: Long) = perform { uid ->
+    fun requestGuardian(id: Long, friendId: String? = null) = perform { uid ->
+        val myId = accounts.profile().userId
+        val registrations = backend.guardians()
+        check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+        mutableState.update { it.copy(myId = myId, rows = registrations) }
+        val existing = registrations.filter { it.userId == myId && it.guardianId == id }
+        val message = when {
+            existing.any { it.status == "ACCEPTED" } -> "이미 등록된 보호자입니다."
+            existing.any { it.status == "PENDING" } -> "이미 보호자 신청을 보냈습니다."
+            else -> null
+        }
+        if (message != null) {
+            mutableState.update { it.copy(notice = message) }
+            return@perform
+        }
         backend.requestGuardian(id)
+        if (friendId != null) friendLinks.edit().putLong("$uid:$friendId", id).apply()
         load(uid)
         mutableState.update { it.copy(guardianInput = "") }
     }
-    fun respond(id: Long, action: String) = perform { uid -> backend.respond(id, action); load(uid) }
+    fun respond(id: Long, action: String) = perform { uid ->
+        val updated = backend.respond(id, action)
+        check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+        val current = mutableState.updateAndGet { state ->
+            state.copy(rows = state.rows.map { if (it.id == id) updated else it })
+        }
+        current.myId?.let { clearResolvedGuardianNotifications(getApplication(), uid, it, current.rows) }
+        load(uid)
+    }
     fun updatePermissions(id: Long, value: GuardianPermissions) = perform { uid -> backend.permissions(id, value); load(uid) }
     fun suspendGuardian(id: Long) = perform { uid -> backend.suspendGuardian(id); load(uid) }
     fun loadEvents(userId: Long? = null, registrationId: Long? = null) = perform { uid ->

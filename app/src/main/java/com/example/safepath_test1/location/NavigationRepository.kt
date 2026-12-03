@@ -17,19 +17,12 @@ data class RouteResult(
     val geoJsonLineString: String,
     val distanceMeters: Double,
     val safetyFacilityScore: Double = 0.0,
-    val cctvCount: Int = 0,
-    val streetlightCount: Int = 0,
     /** 회전 지점 목록(경로 순서). 응답에 없으면 비어 있다. */
     val maneuvers: List<RouteManeuver> = emptyList(),
     /** 걸어서 걸리는 예상 시간(초). 응답에 없으면 null. */
     val durationSeconds: Double? = null,
     val geometryPoints: List<GeoPoint> = emptyList(),
-    val snapDistancesMeters: List<Double> = emptyList(),
-    val safetyMetrics: RouteSafetyMetrics? = null,
-    val routeWarnings: List<String> = emptyList(),
-    val assessment: SafetyAssessment? = null,
     val serverSafetyScore: Double? = null,
-    val observedFraction: Double? = null,
     val safetyFactors: Map<String, Int> = emptyMap(),
 ) {
     val availableSafetyScore: Double? get() = serverSafetyScore
@@ -40,9 +33,6 @@ data class MultiRouteResult(
     val shortestRoute: RouteResult?,
     val recommendedRoute: RouteResult?,
     val errorMessage: String? = null,
-    val candidateRouteCount: Int = 0,
-    val noticeMessage: String? = null,
-    val diagnostics: RouteSearchDiagnostics? = null,
 ) {
     internal fun duplicateRouteLabel(): String? =
         listOf("추천" to recommendedRoute, "안전" to safeRoute, "가장 빠른" to shortestRoute)
@@ -54,8 +44,6 @@ data class MultiRouteResult(
 }
 
 object NavigationRepository {
-    internal const val recommendedSafetyWeight = 0.50
-
     suspend fun fetchMultiRoutes(
         context: Context, originLat: Double, originLng: Double,
         destLat: Double, destLng: Double,
@@ -82,23 +70,17 @@ object NavigationRepository {
                 distanceMeters = route.distanceMeters, safetyFacilityScore = score ?: 0.0,
                 durationSeconds = route.durationSeconds, geometryPoints = points,
                 serverSafetyScore = score,
-                observedFraction = route.observedFraction.takeIf { it.isFinite() && it in 0.0..1.0 },
                 safetyFactors = route.safetyFactors,
-                cctvCount = route.safetyFactors["CCTV"] ?: 0,
-                streetlightCount = route.safetyFactors["SECURITY_LIGHT"] ?: 0,
             )
             for (type in listOf(route.type) + route.sameAsTypes) byType.putIfAbsent(type, result)
         }
         return if (byType.keys.containsAll(listOf("SAFEST", "FASTEST", "RECOMMENDED"))) {
-            MultiRouteResult(byType["SAFEST"], byType["FASTEST"], byType["RECOMMENDED"], candidateRouteCount = response.candidateCount)
+            MultiRouteResult(byType["SAFEST"], byType["FASTEST"], byType["RECOMMENDED"])
         } else {
             Log.w("RouteSearch", "Route response missing required route types")
             MultiRouteResult(null, null, null, errorMessage = "서버에서 경로 정보를 완전히 받지 못했어요. 다시 시도해 주세요.")
         }
     }
-
-    internal fun selectRoutes(candidates: List<RouteResult>): MultiRouteResult =
-        RouteSelection.selectRoutes(candidates)
 
     // API 시간이 없으면 보행 속도 1.2m/s로 추정한다. UI에는 추정임을 표시한다.
     internal fun travelSeconds(route: RouteResult): Double =

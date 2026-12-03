@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal enum class ProfileDialog { NAME, PHONE, WITHDRAW }
+internal enum class ProfileDialog { NAME, WITHDRAW }
 
 internal data class ProfileState(
     val profile: AccountProfile? = null,

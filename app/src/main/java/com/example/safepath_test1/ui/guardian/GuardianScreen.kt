@@ -115,7 +115,29 @@ fun FriendsScreen(
     val backendViewModel: BackendGuardianViewModel = viewModel()
     val backendState by backendViewModel.state.collectAsStateWithLifecycle()
     val backendRows = backendState.rows
-    val displayedGuardians = (guardians + friendState.friends).distinctBy { it.id }
+    val acceptedGuardians = backendRows.filter { it.userId == backendState.myId && it.status == "ACCEPTED" }
+    val acceptedGuardianIds = acceptedGuardians.map { it.guardianId }.toSet()
+    val linkedGuardiansByFriend = backendState.guardianIdsByFriend.filter { (friendId, guardianId) ->
+        guardianId in acceptedGuardianIds && friendState.friends.any { it.id == friendId }
+    }
+    // Older registrations have no friend ID. Only match names that are unique on both lists.
+    val friendsByName = friendState.friends.groupBy { it.name.trim().lowercase() }
+    val guardiansByName = acceptedGuardians.groupBy { it.guardianName.trim().lowercase() }
+    val unmatchedGuardiansByFriend = guardiansByName.mapNotNull { (name, guardiansWithName) ->
+        val guardian = guardiansWithName.singleOrNull() ?: return@mapNotNull null
+        val friend = friendsByName[name]?.singleOrNull() ?: return@mapNotNull null
+        if (name.isBlank() || friend.id in backendState.guardianIdsByFriend ||
+            guardian.guardianId in linkedGuardiansByFriend.values
+        ) return@mapNotNull null
+        friend.id to guardian.guardianId
+    }.toMap()
+    val guardiansByFriend = linkedGuardiansByFriend + unmatchedGuardiansByFriend
+    val acceptedFriendIds = guardiansByFriend.keys
+    val linkedGuardianIds = guardiansByFriend.values.toSet()
+    val guardianRows = acceptedGuardians.filter { it.guardianId !in linkedGuardianIds }.map {
+        GuardianItem("guardian:${it.id}", it.guardianName, "보호자", "")
+    }
+    val displayedGuardians = (guardianRows + guardians + friendState.friends).distinctBy { it.id }
     val displayedReceived =
         (if (friendsViewModel.isConfigured) friendState.received else receivedRequests) +
             backendRows.filter { it.guardianId == backendState.myId && it.status == "PENDING" }
@@ -142,6 +164,16 @@ fun FriendsScreen(
                 delay(15_000)
             }
         }
+    }
+    LaunchedEffect(friendState.notice) {
+        val message = friendState.notice ?: return@LaunchedEffect
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        friendsViewModel.consumeNotice()
+    }
+    LaunchedEffect(backendState.notice) {
+        val message = backendState.notice ?: return@LaunchedEffect
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        backendViewModel.consumeNotice()
     }
     LaunchedEffect(friendState.invite) {
         friendState.invite?.let {
@@ -196,6 +228,7 @@ fun FriendsScreen(
                     keyboard?.hide()
                     showNotifications = true
                     friendsViewModel.refresh()
+                    backendViewModel.refresh()
                 }
             ) {
                 BadgedBox(
@@ -325,7 +358,13 @@ fun FriendsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        if (friendState.friends.any { it.id == friend.id }) {
+                        if (friend.id in acceptedFriendIds || guardianRows.any { it.id == friend.id }) {
+                            IconButton(onClick = {
+                                android.widget.Toast.makeText(context, "이미 등록된 보호자입니다.", android.widget.Toast.LENGTH_SHORT).show()
+                            }) {
+                                Icon(Icons.Default.Shield, "${friend.name} 등록된 보호자", tint = SafeGreen)
+                            }
+                        } else if (friendState.friends.any { it.id == friend.id }) {
                             IconButton(onClick = { guardianCandidateId = ""; guardianCandidate = friend }, enabled = !backendState.busy) {
                                 Icon(Icons.Default.Shield, "${friend.name} 보호자 요청", tint = SafeBlue)
                             }
@@ -495,7 +534,7 @@ fun FriendsScreen(
             confirmButton = { TextButton(enabled = !backendState.busy && (guardianCandidateId.toLongOrNull() ?: 0L) > 0, onClick = {
                 val id = guardianCandidateId.toLongOrNull() ?: return@TextButton
                 guardianCandidate = null
-                backendViewModel.requestGuardian(id)
+                backendViewModel.requestGuardian(id, friendId = target.id)
             }) { Text("요청") } },
             dismissButton = { TextButton(onClick = { guardianCandidate = null }) { Text("취소") } },
         )
@@ -602,74 +641,15 @@ private fun EmptyPanel(message: String) {
 }
 
 @Composable
-fun GuardianScreen(modifier: Modifier = Modifier, journeys: List<ProtectedJourney> = emptyList()) {
-    val orderedJourneys = journeys.sortedBy {
-        when (it.status) { "위험상황" -> 0; "위험 의심단계" -> 1; "경로이탈" -> 2; else -> 3 }
-    }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val selectedJourney = journeys.firstOrNull { it.sessionId.isNotBlank() && it.sessionId == selectedId }
-    if (selectedJourney != null) {
-        BackHandler { selectedId = null }
-        ProtectedJourneyScreen(
-            selectedJourney,
-            onBack = { selectedId = null },
-            modifier = modifier,
-        )
-        return
-    }
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        PageHeader("보호", "나를 보호자로 선택한 사람의 귀가를 확인해요")
-        orderedJourneys.forEach { journey ->
-            OutlinedButton(
-                shape = MaterialTheme.shapes.small,
-                onClick = { selectedId = journey.sessionId },
-                enabled = journey.sessionId.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-            ) {
-                Text("${journey.userName} · ${journey.status}\n위치 갱신 ${journey.lastUpdated}")
-            }
-        }
-        if (journeys.isEmpty())
-            Surface(
-                color = FieldBg,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        Icons.Default.Shield,
-                        null,
-                        tint = SkyBlue,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Text("현재 보호 중인 귀가가 없어요", fontWeight = FontWeight.Bold)
-                    Text("보호 세션이 연결되면 사용자 위치와 상태를 여기에 표시합니다.", color = TextMuted)
-                }
-            }
-    }
-}
-
-@Composable
 fun DepartureScreen(
     destination: String,
     routeTitle: String,
     distance: String,
     onBack: () -> Unit,
-    testJourneyActive: Boolean,
-    testJourneyPending: Boolean,
-    onTestJourneyStart: (List<String>, String) -> Unit,
-    onTestJourneyEnd: () -> Unit,
+    journeyActive: Boolean,
+    journeyPending: Boolean,
+    onJourneyStart: (List<String>, String) -> Unit,
+    onJourneyEnd: () -> Unit,
     route: com.example.safepath_test1.location.RouteResult? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -801,7 +781,7 @@ fun DepartureScreen(
             )
             }
             Text(
-                "귀가 세션을 시작하지만 선택한 보호자에게 위치나 경로가 아직 공유되지 않습니다. 종료 인증은 이 기기에서만 확인합니다.",
+                "종료 인증은 이 기기에서 확인합니다.",
                 color = TextMuted,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -815,8 +795,6 @@ fun DepartureScreen(
                     }.orEmpty(),
                     guardianIds = selected.toList(), endPassword = pin,
                     useBiometric = useBiometric,
-                    selectedRouteGeoJson = route?.geoJsonLineString,
-                    detectionSettings = com.example.safepath_test1.session.DetectionSettingsStore(context).read(),
                 )
                 val message = request.validationError()
                 if (message != null) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
@@ -837,7 +815,7 @@ fun DepartureScreen(
                             authenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(activity, alias, challenge,
                                 onSigned = {
                                     if (authenticationScopeActive.get()) {
-                                        authenticating = false; client.biometricKeyAlias = alias; onTestJourneyStart(names, pin)
+                                        authenticating = false; client.biometricKeyAlias = alias; onJourneyStart(names, pin)
                                     } else runCatching { com.example.safepath_test1.session.BiometricSessionSigner.deleteKey(alias) }
                                 },
                                 onFallback = {
@@ -849,13 +827,13 @@ fun DepartureScreen(
                                     }
                                 })
                         }
-                    } else onTestJourneyStart(names, pin)
+                    } else onJourneyStart(names, pin)
                 }
             },
-            enabled = !testJourneyActive && !testJourneyPending && !authenticating && route != null && selected.isNotEmpty() && (useBiometric || pin.length == 4),
+            enabled = !journeyActive && !journeyPending && !authenticating && route != null && selected.isNotEmpty() && (useBiometric || pin.length == 4),
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
-            Text(if (testJourneyPending) "연결 중..." else "안전귀가 시작")
+            Text(if (journeyPending) "연결 중..." else "안전귀가 시작")
         }
     }
 }
