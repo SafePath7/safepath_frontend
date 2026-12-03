@@ -123,7 +123,7 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
                 }
             }
         }
-        Text("설정은 이 기기에만 저장됩니다. 실제 AI 감지는 아직 제공되지 않습니다.", color = TextMuted, fontSize = 12.sp)
+        Text("귀가 중 감지를 켜면 워치 녹음을 AI 서버로 전송합니다. 움직임 감지를 켜면 같은 구간의 센서 정보도 전송합니다.", color = TextMuted, fontSize = 12.sp)
         } else {
         Surface(
             color = Color.White,

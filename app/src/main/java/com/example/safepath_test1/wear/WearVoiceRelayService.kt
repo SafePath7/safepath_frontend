@@ -15,8 +15,9 @@ private const val TAG = "WearVoiceRelayService"
 
 // 서비스 객체는 이벤트마다 새로 만들어질 수 있어서, 조각을 이어 붙이는 버퍼·디코더·작업 순서는 앱 프로세스 단위로 둔다.
 // 디코더와 버퍼는 voiceExecutor 스레드에서만 만진다.
-private val voiceWindow = VoiceWindowBuffer()
-private val voiceGate = VoiceChunkGate()
+private var voiceWindow = VoiceWindowBuffer()
+private var voiceGate = VoiceChunkGate()
+private var voiceSession: Pair<String, String>? = null
 private val voiceDecoder = VoiceAacDecoder()
 private val voiceExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(3), ThreadPoolExecutor.DiscardOldestPolicy())
 private var lastArrivalAt = 0L
@@ -26,8 +27,7 @@ private var lastArrivalAt = 0L
  *
  * 워치는 16kHz 모노 소리를 1초 단위로 AAC 압축해서 보낸다. 여기서 원본 소리(PCM)로 풀고, 조각을 이어 붙여
  * "최근 3초"를 만들고 WAV로 바꾼다. 밀려서 늦게 온 조각은 버린다(VoiceChunkGate).
- * AI 서버로 보내는 부분은 아직 없다(백엔드 주소가 정해지면 [handleChunk] 끝에 붙인다). 그때까지는
- * 도착 간격과 빠진 조각을 로그로 남기고, 디버그 빌드에서만 테스트용 WAV 파일을 저장한다(VoiceDebugRecorder).
+ * 활성 귀가 세션에서 감지를 켠 경우 WAV를 AI 서버에 전달한다.
  */
 class WearVoiceRelayService : WearableListenerService() {
 
@@ -43,9 +43,19 @@ class WearVoiceRelayService : WearableListenerService() {
             val seq = dataMap.getLong(VoiceKeys.SEQ, -1L)
             val capturedAt = dataMap.getLong(VoiceKeys.CAPTURED_AT)
             val receivedAt = System.currentTimeMillis()
+            val session = JourneyAiAnalysis.activeSession(this) ?: continue
 
             // 압축 풀기·WAV 변환·파일 저장이 화면을 멈추지 않도록 별도 스레드 하나에서 순서대로 처리한다.
-            voiceExecutor.execute { handleChunk(bytes, format, seq, capturedAt, receivedAt) }
+            voiceExecutor.execute {
+                if (JourneyAiAnalysis.activeSession(this) != session || System.currentTimeMillis() - receivedAt > 5_000) return@execute
+                if (voiceSession != session) {
+                    voiceDecoder.release()
+                    voiceWindow = VoiceWindowBuffer()
+                    voiceGate = VoiceChunkGate()
+                    voiceSession = session
+                }
+                handleChunk(bytes, format, seq, capturedAt, receivedAt, session)
+            }
         }
     }
 
@@ -55,6 +65,7 @@ class WearVoiceRelayService : WearableListenerService() {
         seq: Long,
         capturedAt: Long,
         receivedAt: Long,
+        session: Pair<String, String>,
     ) {
         if (seq >= 0) {
             val decision = voiceGate.check(seq, capturedAt)
@@ -90,7 +101,8 @@ class WearVoiceRelayService : WearableListenerService() {
                 "window=${window.size * 1000L / VOICE_BYTES_PER_SECOND}ms, " +
                 "watch->phone delay=${receivedAt - capturedAt}ms",
         )
-        VoiceDebugRecorder.save(this, wav, capturedAt)
-        // TODO(서버 연동): 여기서 wav를 AI 서버로 보낸다.
+        if (capturedAt > 0 && window.size >= VOICE_BYTES_PER_SECOND * 3) {
+            JourneyAiAnalysis.send(this, session, wav, seq, capturedAt)
+        }
     }
 }
