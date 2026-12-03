@@ -81,7 +81,8 @@ internal interface AiApi {
  * no_token·invalid_token이면 다시 보내지 않고 로그만 남긴다(로그인 상태 확인이 필요하다).
  */
 internal class AiRepository(context: Context) {
-    private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 10)
+    // 세션 시작 직후 첫 분석은 10초를 넘기도 한다. 공개 Caddy가 60초까지 기다리므로 그 안에서 넉넉히 기다린다.
+    private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 30)
     private val api: AiApi by lazy {
         backend.createApi(AiApi::class.java, R.string.safepath_ai_base_url)
     }
