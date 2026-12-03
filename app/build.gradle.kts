@@ -38,14 +38,6 @@ val kakaoNativeAppKey =
         .trim()
         .replace("\"", "")
 
-val friendsApiBaseUrl =
-    providers
-        .gradleProperty("FRIENDS_API_BASE_URL")
-        .orElse(localProperties.getProperty("FRIENDS_API_BASE_URL") ?: "")
-        .get()
-        .trim()
-        .trimEnd('/')
-
 val backendApiBaseUrl = providers.gradleProperty("SAFEPATH_API_BASE_URL")
     .orElse(localProperties.getProperty("SAFEPATH_API_BASE_URL") ?: "").get().trim().trimEnd('/')
 val aiApiBaseUrl = providers.gradleProperty("SAFEPATH_AI_BASE_URL")
@@ -68,7 +60,6 @@ android {
         resValue("string", "mapbox_access_token", mapboxAccessToken)
         resValue("string", "kakao_rest_api_key", kakaoRestApiKey)
         resValue("string", "kakao_native_app_key", kakaoNativeAppKey)
-        resValue("string", "friends_api_base_url", friendsApiBaseUrl)
         resValue("string", "safepath_ai_base_url", aiApiBaseUrl)
     }
 

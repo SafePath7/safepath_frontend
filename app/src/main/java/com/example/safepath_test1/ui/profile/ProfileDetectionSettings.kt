@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.example.safepath_test1.ui.guardian.readGuardians
 import com.example.safepath_test1.ui.settings.SettingsScreen
 import com.example.safepath_test1.ui.theme.*
 import com.google.firebase.auth.FirebaseAuth

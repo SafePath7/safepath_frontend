@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.safepath_test1.ui.guardian.readGuardians
+import com.example.safepath_test1.api.BackendRepository
 import com.example.safepath_test1.ui.settings.SettingsScreen
 import com.example.safepath_test1.ui.theme.*
 
@@ -98,7 +98,18 @@ fun ProfileScreen(
         },
         confirmButton = { TextButton(onClick = { showAccountSettings = false }) { Text("닫기") } },
     )
-    val friends = remember { readGuardians(context).size }
+    val accountUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+    val friends by produceState<Int?>(null, accountUid) {
+        if (accountUid != null) {
+            try {
+                value = BackendRepository(context).friends().distinctBy { it.memberId }.size
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                value = null
+            }
+        }
+    }
     Column(
         modifier
             .fillMaxSize()
@@ -150,7 +161,7 @@ fun ProfileScreen(
                         Text("설정")
                     }
                 }
-                ProfileStat("$friends", "연결된 친구", Modifier.fillMaxWidth())
+                friends?.let { ProfileStat(it.toString(), "연결된 친구", Modifier.fillMaxWidth()) }
                 accountError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             }
         }

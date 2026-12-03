@@ -8,6 +8,9 @@ import retrofit2.http.*
 import retrofit2.HttpException
 
 data class GuardianRegistration(val id: Long, val userId: Long, val userName: String, val guardianId: Long, val guardianName: String, val status: String, val canViewLocation: Boolean, val canViewStatus: Boolean, val canViewPersonalInfo: Boolean)
+data class BackendFriend(val memberId: Long, val name: String)
+data class GuardianInvitation(val code: String, val expiresAt: String)
+data class GuardianInvitationAcceptance(val code: String)
 data class GuardianRequest(val guardianId: Long)
 data class GuardianPermissions(val canViewLocation: Boolean, val canViewStatus: Boolean, val canViewPersonalInfo: Boolean)
 data class SosResult(val successCount: Int, val failureCount: Int)
@@ -69,6 +72,12 @@ data class VoiceProfileStatus(val registered: Boolean)
 data class DeviationAnswerBody(val questionId: String, val answer: String)
 
 interface BackendApi {
+    @GET("api/friends") suspend fun friends(@Header("Authorization") auth: String): List<BackendFriend>
+    @POST("api/guardian-invitations") suspend fun issueGuardianInvitation(@Header("Authorization") auth: String): GuardianInvitation
+    @POST("api/guardian-invitations/accept") suspend fun acceptGuardianInvitation(
+        @Header("Authorization") auth: String, @Body body: GuardianInvitationAcceptance,
+    ): GuardianRegistration
+
     @GET("api/voice-profiles/me") suspend fun voiceProfile(@Header("Authorization") auth: String): VoiceProfileStatus
     @DELETE("api/voice-profiles/me") suspend fun deleteVoiceProfile(@Header("Authorization") auth: String)
 
@@ -104,6 +113,11 @@ class BackendRepository(context: Context) {
     suspend fun answerDeviation(session: String, question: String, answer: String) = backend.request { api.answerDeviation(it, session, DeviationAnswerBody(question, answer)) }
     suspend fun voiceProfile() = backend.request { api.voiceProfile(it) }
     suspend fun deleteVoiceProfile() = backend.request { api.deleteVoiceProfile(it) }
+    suspend fun friends() = backend.request { api.friends(it) }
+    suspend fun issueGuardianInvitation() = backend.request { api.issueGuardianInvitation(it) }
+    suspend fun acceptGuardianInvitation(code: String) = backend.request {
+        api.acceptGuardianInvitation(it, GuardianInvitationAcceptance(code))
+    }
     suspend fun guardians() = backend.request { api.guardians(it) }
     suspend fun requestGuardian(id: Long) = backend.request { api.requestGuardian(it, GuardianRequest(id)) }
     suspend fun respond(id: Long, action: String) = backend.request { api.respond(it, id, action) }

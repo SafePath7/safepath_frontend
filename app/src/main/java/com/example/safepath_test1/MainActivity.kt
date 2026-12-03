@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.example.safepath_test1.friends.GuardianInviteLink
 import com.example.safepath_test1.wear.WatchAlertState
 import com.example.safepath_test1.wear.WatchLauncher
 
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
         // 화면 회전 등으로 다시 만들어진 경우에는 이미 처리한 알림 정보를 다시 읽지 않는다.
         if (savedInstanceState == null) restoreWatchAlert(intent)
         if (savedInstanceState == null) com.example.safepath_test1.api.NotificationNavigation.accept(intent)
+        if (savedInstanceState == null) GuardianInviteLink.receive(intent)
         setContent { SafePathApp() }
         WatchLauncher.launchIfWatchConnected(this)
     }
@@ -29,6 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        GuardianInviteLink.receive(intent)
         restoreWatchAlert(intent)
         com.example.safepath_test1.api.NotificationNavigation.accept(intent)
     }

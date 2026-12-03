@@ -50,6 +50,7 @@ import com.example.safepath_test1.model.PlaceSelection
 import com.example.safepath_test1.ui.SafePathTab
 import com.example.safepath_test1.ui.components.FloatingBottomBarHeight
 import com.example.safepath_test1.ui.components.SafePathBottomBar
+import com.example.safepath_test1.ui.guardian.FriendsScreen
 import com.example.safepath_test1.ui.home.HomeScreen
 import com.example.safepath_test1.ui.login.LoginPage
 import com.example.safepath_test1.ui.login.SignupScreen
@@ -153,7 +154,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         }
     }
 
-    var showGuardianManagement by rememberSaveable { mutableStateOf(false) }
+    val incomingInvite by com.example.safepath_test1.friends.GuardianInviteLink.code.collectAsState()
+    LaunchedEffect(incomingInvite) {
+        if (incomingInvite != null) selectedTab = SafePathTab.Friends.name
+    }
     LaunchedEffect(uid) {
         if (uid == null) return@LaunchedEffect
         try {
@@ -191,7 +195,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         }
         journeyPending = false
     }
-    LaunchedEffect(selectedTab, showGuardianManagement) {
+    LaunchedEffect(selectedTab) {
         if (selectedTab == SafePathTab.Home.name && !journeyPending) {
             val saved = uid?.let { sessions.getString(it, null) }
             if (saved != sessionId) {
@@ -219,8 +223,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
 
     val tab = SafePathTab.entries.find { it.name == selectedTab } ?: SafePathTab.Home
     BackHandler(enabled = tab != SafePathTab.Home) {
-        if (showGuardianManagement && tab == SafePathTab.Friends) showGuardianManagement = false
-        else selectedTab = if (tab == SafePathTab.Guardian) SafePathTab.Friends.name else SafePathTab.Home.name
+        selectedTab = if (tab == SafePathTab.Guardian) SafePathTab.Friends.name else SafePathTab.Home.name
     }
 
     Box(
@@ -319,17 +322,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-            SafePathTab.Friends ->
-                if (showGuardianManagement) com.example.safepath_test1.ui.guardian.BackendGuardianScreen(modifier = Modifier.padding(bottom = 100.dp), onBack = { showGuardianManagement = false })
-                else com.example.safepath_test1.ui.guardian.FriendsScreen(
-                    modifier = Modifier.padding(bottom = 100.dp),
-                    onManageGuardians = { selectedTab = SafePathTab.Guardian.name },
-                    onInviteCreated = { invite ->
-                        com.example.safepath_test1.friends.shareFriendInvite(context, invite)?.let { error ->
-                            android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
+            SafePathTab.Friends -> FriendsScreen(
+                modifier = Modifier.navigationBarsPadding().padding(bottom = 88.dp),
+                onMonitor = { selectedTab = SafePathTab.Guardian.name },
+            )
             SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(viewerLocation = currentLocation, modifier = Modifier.padding(bottom = 100.dp), onBack = { selectedTab = SafePathTab.Friends.name })
             SafePathTab.Profile ->
                 ProfileScreen(
