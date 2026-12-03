@@ -16,8 +16,9 @@ internal class AuthenticatedBackend(context: Context, private val readTimeoutSec
     private val applicationContext = context.applicationContext
     private val auth: FirebaseAuth get() = FirebaseAuth.getInstance()
 
-    fun <T> createApi(type: Class<T>): T {
-        val url = checkedAccountBaseUrl(applicationContext.getString(R.string.safepath_api_base_url), BuildConfig.DEBUG)
+    /** [baseUrlRes]: 서버 주소 문자열 리소스. 기본은 백엔드이고, AI 서버(AiRepository)는 자기 주소를 넘긴다. */
+    fun <T> createApi(type: Class<T>, baseUrlRes: Int = R.string.safepath_api_base_url): T {
+        val url = checkedAccountBaseUrl(applicationContext.getString(baseUrlRes), BuildConfig.DEBUG)
         val client = OkHttpClient.Builder()
             .retryOnConnectionFailure(false)
             .followRedirects(false)
