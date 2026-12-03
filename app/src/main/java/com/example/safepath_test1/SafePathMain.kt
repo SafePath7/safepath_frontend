@@ -99,7 +99,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     backendRepository.answerDeviation(notice.session, notice.id, value)
                     if (value == "YES") {
                         val route = backendRepository.sessionStatus(notice.session).selectedRoute
-                        sessionRoute = route
+                        if (sessionId == notice.session) sessionRoute = route
                     }
                     com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
                 } catch (e: CancellationException) { throw e }
@@ -122,6 +122,20 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     }
     var testJourneyPending by remember(uid) { mutableStateOf(sessionId != null) }
     val testJourneyActive = sessionId != null
+    LaunchedEffect(sessionId, sessionRoute, currentLocation) {
+        if (sessionId == null) return@LaunchedEffect
+        val route = sessionRoute ?: return@LaunchedEffect
+        val points = org.json.JSONArray()
+        route.coordinates.forEach { point ->
+            points.put(org.json.JSONArray().put(point.longitude).put(point.latitude))
+        }
+        val line = org.json.JSONObject().put("type", "LineString").put("coordinates", points)
+        WearMessenger.sendRouteFound(
+            context, route.type, route.destinationName, route.distanceMeters, line.toString(),
+            route.coordinates.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) },
+            currentLocation,
+        )
+    }
     var showGuardianManagement by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(uid) {
         if (uid == null) return@LaunchedEffect
@@ -152,6 +166,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     sessions.edit().remove(uid).remove("$uid.channel").apply()
                     context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                     sessionId = null; JourneyEndAuth.clear()
+                    WearMessenger.sendIdle(context)
                     android.widget.Toast.makeText(context, "서버에 활성 귀가 세션이 없어 복구할 수 없습니다.", android.widget.Toast.LENGTH_LONG).show()
                 }
                 else android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show()
@@ -262,12 +277,20 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 val id = sessionId ?: error("진행 중인 세션이 없습니다.")
                                 try { backendRepository.endSession(id) } catch (e: retrofit2.HttpException) { if (e.code() != 404) throw e }
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
+                                val channel = sessions.getString("$user.channel", null)
+                                sessions.edit().remove(user).remove("$user.channel").apply()
+                                sessionId = null
+                                sessionRoute = null
+                                origin = currentLocation?.let { PlaceSelection("현재 위치", it.latitude, it.longitude) } ?: PlaceSelection()
+                                destination = PlaceSelection()
+                                WearMessenger.sendIdle(context)
                                 context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                                 JourneyEndAuth.forget(context, user, id)
-                                sessions.getString("$user.channel", null)?.let { channel ->
-                                    com.example.safepath_test1.session.LocationQueue(context).use { it.clear(user, channel) }
+                                JourneyEndAuth.clear()
+                                if (channel != null) {
+                                    runCatching { com.example.safepath_test1.session.LocationQueue(context).use { it.clear(user, channel) } }
+                                        .onFailure { Log.w("SafePath", "Could not clear ended journey location queue", it) }
                                 }
-                                sessions.edit().remove(user).remove("$user.channel").apply(); sessionId = null; sessionRoute = null; JourneyEndAuth.clear()
                                 android.widget.Toast.makeText(context, "귀가 세션이 종료되었습니다.", android.widget.Toast.LENGTH_LONG).show()
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show() }

@@ -211,7 +211,7 @@ fun HomeScreen(
         homeViewModel.searchPlaces(destination.name, isDestinationSearchOpen, currentLocation)
     }
 
-    // 출발지·목적지 변경 시 경로를 다시 조회하고 워치 상태도 함께 갱신한다.
+    // 출발지·목적지 변경 시 미리보기 경로를 다시 조회한다.
     LaunchedEffect(origin, destination, destinationConfirmation) {
         if (testJourneyActive) {
             stage = "navigation"
@@ -224,13 +224,11 @@ fun HomeScreen(
         if (!origin.hasCoordinates() || !destination.hasCoordinates()) {
             stage = "search"
             homeViewModel.loadRoutes(origin, destination)
-            com.example.safepath_test1.wear.WearMessenger.sendIdle(context)
             return@LaunchedEffect
         }
         isDestinationSearchOpen = false
         keyboardController?.hide()
         stage = "routes"
-        com.example.safepath_test1.wear.WearMessenger.sendRouteSearching(context)
         homeViewModel.loadRoutes(origin, destination)
     }
 
@@ -250,42 +248,14 @@ fun HomeScreen(
             org.json.JSONObject().put("type", "LineString").put("coordinates", points).toString()
         }
     }
-    // 사용자가 선택한 경로 탭을 워치와 동기화하고, 결과 조회 후 탭을 바꾸거나 현재 위치가 갱신되면 다시 전송한다.
-    LaunchedEffect(multiRouteResult, activeRoute, routeType, currentLocation, sessionRoute, stage) {
-        if (stage == "navigation" && sessionRoute != null) {
-            com.example.safepath_test1.wear.WearMessenger.sendRouteFound(
-                context, sessionRoute.type, sessionRoute.destinationName, sessionRoute.distanceMeters,
-                sessionLine, sessionRoute.coordinates.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) }, currentLocation
-            )
-            return@LaunchedEffect
-        }
-        if (multiRouteResult == null) return@LaunchedEffect
-        val selectedType = RouteType.valueOf(routeType)
-        val route = activeRoute
-        if (route != null) {
-            com.example.safepath_test1.wear.WearMessenger.sendRouteFound(
-                context = context,
-                routeType = selectedType.title,
-                destinationName =
-                    destination.name.ifBlank { null }?.takeUnless { it.startsWith("선택한 장소") },
-                distanceMeters = route.distanceMeters,
-                routeLineGeoJson = route.geoJsonLineString,
-                destinationPoint = destinationPoint,
-                currentPoint = currentLocation,
-                // 워치의 회전 안내("120m 후 우회전")용. 응답에 없으면 비어 있고 워치가 경로 모양으로 추측한다.
-                routeSteps =
-                    route.maneuvers.map {
-                        com.example.safepath_test1.wear.WearRouteStep(it.point, it.type, it.modifier)
-                    },
-            )
-        } else {
-            com.example.safepath_test1.wear.WearMessenger.sendIdle(context)
-        }
-    }
-
     LaunchedEffect(testJourneyActive) {
         if (testJourneyActive) stage = "navigation"
-        else if (stage == "navigation") stage = "departure"
+        else if (stage == "navigation") {
+            stage = "search"
+            selectedRouteIndex = 0
+            routePagerState.scrollToPage(0)
+            isDestinationSearchOpen = false
+        }
     }
 
     if (stage == "departure") {
