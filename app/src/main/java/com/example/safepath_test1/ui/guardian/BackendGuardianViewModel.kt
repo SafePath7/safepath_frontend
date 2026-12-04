@@ -61,6 +61,7 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     private var accountUid: String? = null
+    private var pendingFriendsRefresh = false
     private val sessions = application.getSharedPreferences("backend_sessions", Application.MODE_PRIVATE)
     private val listener = FirebaseAuth.AuthStateListener { firebase ->
         val uid = firebase.currentUser?.uid
@@ -68,7 +69,9 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
             job?.cancel()
             accountUid = uid
             mutableState.value = BackendGuardianState()
-            if (uid != null) refresh()
+            if (uid != null) {
+                if (pendingFriendsRefresh) refreshFriends() else refresh()
+            }
         }
     }
 
@@ -115,19 +118,37 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
                     it.copy(error = if (invitationErrors) invitationErrorMessage(error) else accountErrorMessage(error))
                 }
             } finally {
-                if (accountUid == uid) mutableState.update { it.copy(busy = false) }
+                if (accountUid == uid) {
+                    mutableState.update { it.copy(busy = false) }
+                    if (pendingFriendsRefresh) refreshFriends()
+                }
             }
         }
     }
 
     fun refresh() = perform { load(it) }
-    fun refreshFriends() = perform { uid ->
-        loadFriends(uid)
-        load(uid)
+    fun refreshFriends() {
+        if (accountUid == null || mutableState.value.busy) {
+            pendingFriendsRefresh = true
+            return
+        }
+        pendingFriendsRefresh = false
+        perform { uid ->
+            load(uid)
+            loadFriends(uid)
+        }
     }
 
     private suspend fun loadFriends(uid: String) {
-        val friends = backend.friends()
+        val friends = try {
+            backend.friends()
+        } catch (error: HttpException) {
+            if (error.code() != 503) throw error
+            val state = mutableState.value
+            state.rows
+                .filter { it.userId == state.myId && it.status == "ACCEPTED" }
+                .map { BackendFriend(it.guardianId, it.guardianName) }
+        }
         check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
         mutableState.update { it.copy(friends = friends.distinctBy(BackendFriend::memberId)) }
     }

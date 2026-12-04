@@ -52,6 +52,9 @@ private const val FireLayerId = "safepath-fire-stations"
 private const val PoliceLayerId = "safepath-police"
 private const val LocationLayerId = "safepath-current-location"
 private const val DestinationLayerId = "safepath-destination"
+internal const val JourneyRouteColor = "#1769E0"
+internal const val JourneyHistoryColor = "#CF303D"
+
 private const val FacilityDisplayRadiusMeters = 5_000.0
 private const val MaxCctvLabels = 2_000
 private const val MaxStreetlightLabels = 4_000
@@ -61,15 +64,16 @@ fun SafePathKakaoMapView(
     currentLocation: GeoPoint?,
     hasLocationPermission: Boolean,
     recenterToken: Int,
+    followPosition: Boolean = false,
     modifier: Modifier = Modifier,
     showSafetyFacilities: Boolean = true,
     destinationPoint: GeoPoint? = null,
     routeLineGeoJson: String? = null,
-    routeLineColor: String = "#5FA8D3",
+    routeLineColor: String = JourneyRouteColor,
     onMapClick: ((GeoPoint) -> Unit)? = null,
     alternativeRouteLines: List<Pair<String, String>> = emptyList(),
-    remainingRouteGeoJson: String? = null,
-    currentMarkerColor: String = "#5FA8D3",
+    travelledRouteGeoJson: String? = null,
+    currentMarkerColor: String = JourneyRouteColor,
     originPoint: GeoPoint? = null,
     viewerLocation: GeoPoint? = null,
     facilityRetry: Int = 0,
@@ -157,10 +161,10 @@ fun SafePathKakaoMapView(
 
     AndroidView(factory = { mapView }, modifier = modifier)
 
-    LaunchedEffect(kakaoMap, currentLocation, recenterToken) {
+    LaunchedEffect(kakaoMap, currentLocation, recenterToken, followPosition) {
         val map = kakaoMap ?: return@LaunchedEffect
         val location = currentLocation ?: return@LaunchedEffect
-        val shouldRecenter = !hasCentered || recenterToken != lastRecenterToken
+        val shouldRecenter = followPosition || !hasCentered || recenterToken != lastRecenterToken
         if (shouldRecenter) {
             map.moveCamera(
                 CameraUpdateFactory.newCenterPosition(
@@ -184,7 +188,7 @@ fun SafePathKakaoMapView(
         if (hasLocationPermission && currentLocation != null) {
             layer.addLabel(
                 LabelOptions.from(LatLng.from(currentLocation.latitude, currentLocation.longitude))
-                    .setStyles(locationMarkerBitmap(context, false))
+                    .setStyles(journeyPositionBitmap(context.resources.displayMetrics.density, currentMarkerColor))
             )
         }
     }
@@ -322,42 +326,10 @@ fun SafePathKakaoMapView(
         routeLineGeoJson,
         routeLineColor,
         alternativeRouteLines,
-        remainingRouteGeoJson,
+        travelledRouteGeoJson,
     ) {
         val layer = kakaoMap?.routeLineManager?.layer ?: return@LaunchedEffect
         layer.removeAll()
-        val remainingPoints = parseRoutePoints(remainingRouteGeoJson)
-        val dashedStyle =
-            RouteLineStylesSet.from(
-                RouteLineStyles.from(RouteLineStyle.from(5f, Color.parseColor("#5FA8D3")))
-            )
-        remainingPoints.zipWithNext().forEach { (start, end) ->
-            val distance = FloatArray(1)
-            android.location.Location.distanceBetween(
-                start.latitude,
-                start.longitude,
-                end.latitude,
-                end.longitude,
-                distance,
-            )
-            val steps = kotlin.math.ceil(distance[0] / 10.0).toInt().coerceIn(1, 500)
-            for (index in 0 until steps step 2) {
-                fun interpolate(fraction: Double) =
-                    LatLng.from(
-                        start.latitude + (end.latitude - start.latitude) * fraction,
-                        start.longitude + (end.longitude - start.longitude) * fraction,
-                    )
-                val dash =
-                    listOf(
-                        interpolate(index.toDouble() / steps),
-                        interpolate((index + 1).coerceAtMost(steps).toDouble() / steps),
-                    )
-                layer.addRouteLine(
-                    RouteLineOptions.from(RouteLineSegment.from(dash, dashedStyle.getStyles(0)))
-                        .setStylesSet(dashedStyle)
-                )
-            }
-        }
         alternativeRouteLines.forEach { (geoJson, hexColor) ->
             val alternativePoints = parseRoutePoints(geoJson)
             if (alternativePoints.size >= 2) {
@@ -374,14 +346,33 @@ fun SafePathKakaoMapView(
                 )
             }
         }
-        val points = parseRoutePoints(routeLineGeoJson)
-        if (points.size < 2) return@LaunchedEffect
-        val color = runCatching { Color.parseColor(routeLineColor) }.getOrDefault(Color.BLUE)
-        val style = RouteLineStyles.from(RouteLineStyle.from(7f, color, 4f, Color.WHITE))
-        val stylesSet = RouteLineStylesSet.from(style)
-        val segment = RouteLineSegment.from(points, stylesSet.getStyles(0))
-        layer.addRouteLine(RouteLineOptions.from(segment).setStylesSet(stylesSet))
+        fun drawLine(geoJson: String?, color: Int, width: Float, outline: Float) {
+            val points = parseRoutePoints(geoJson)
+            if (points.size < 2) return
+            val styles = RouteLineStylesSet.from(
+                RouteLineStyles.from(RouteLineStyle.from(width, color, outline, Color.WHITE))
+            )
+            layer.addRouteLine(RouteLineOptions.from(RouteLineSegment.from(points, styles.getStyles(0))).setStylesSet(styles))
+        }
+        val color = runCatching { Color.parseColor(routeLineColor) }.getOrElse { Color.parseColor(JourneyRouteColor) }
+        drawLine(routeLineGeoJson, color, 9f, 3f)
+        drawLine(travelledRouteGeoJson, Color.parseColor(JourneyHistoryColor), 5f, 1f)
     }
+}
+
+private fun journeyPositionBitmap(density: Float, hexColor: String): Bitmap {
+    val size = (30 * density).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val center = size / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val canvas = Canvas(bitmap)
+    paint.color = Color.argb(72, 23, 45, 57)
+    canvas.drawCircle(center, center, center, paint)
+    paint.color = Color.WHITE
+    canvas.drawCircle(center, center, center * .86f, paint)
+    paint.color = Color.parseColor(hexColor)
+    canvas.drawCircle(center, center, center * .61f, paint)
+    return bitmap
 }
 
 private fun locationMarkerBitmap(context: android.content.Context, destination: Boolean): Bitmap {

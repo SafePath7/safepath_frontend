@@ -45,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.safepath_test1.session.JourneyEndAuth
+import com.example.safepath_test1.session.deviationQuestion
 import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.model.PlaceSelection
 import com.example.safepath_test1.ui.SafePathTab
@@ -52,6 +53,7 @@ import com.example.safepath_test1.ui.components.FloatingBottomBarHeight
 import com.example.safepath_test1.ui.components.SafePathBottomBar
 import com.example.safepath_test1.ui.guardian.FriendsScreen
 import com.example.safepath_test1.ui.home.HomeScreen
+import com.example.safepath_test1.ui.home.RouteDeviationScreen
 import com.example.safepath_test1.ui.login.LoginPage
 import com.example.safepath_test1.ui.login.SignupScreen
 import com.example.safepath_test1.ui.profile.ProfileScreen
@@ -65,6 +67,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.example.safepath_test1.api.AccountRepository
 import com.example.safepath_test1.api.accountErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -94,33 +97,59 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val sessions = remember(context) { context.getSharedPreferences("backend_sessions", android.content.Context.MODE_PRIVATE) }
     var sessionId by remember(uid) { mutableStateOf(uid?.let { sessions.getString(it, null) }) }
     var sessionRoute by remember(uid) { mutableStateOf<com.example.safepath_test1.api.SelectedRouteBody?>(null) }
-    val question by com.example.safepath_test1.session.deviationQuestion.collectAsState()
+    val question by deviationQuestion.collectAsState()
     question?.takeIf { it.uid == uid && it.session == sessionId }?.let { notice ->
         var sending by remember(notice) { mutableStateOf(false) }
-        val answerScope = rememberCoroutineScope()
+        var answerError by remember(notice) { mutableStateOf<String?>(null) }
         fun answer(value: String) {
             if (sending) return
             sending = true
-            answerScope.launch {
+            answerError = null
+            scope.launch {
                 try {
+                    if (deviationQuestion.value !== notice) return@launch
                     backendRepository.answerDeviation(notice.session, notice.id, value)
-                    if (value == "YES") {
-                        val route = backendRepository.sessionStatus(notice.session).selectedRoute
-                        sessionRoute = route
+                    deviationQuestion.compareAndSet(notice, null)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    val status = (error as? retrofit2.HttpException)?.code()
+                    if (status in listOf(403, 404, 409)) {
+                        deviationQuestion.compareAndSet(notice, null)
+                        android.widget.Toast.makeText(context, accountErrorMessage(error), android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        answerError = accountErrorMessage(error)
                     }
-                    com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    if (e is retrofit2.HttpException && e.code() in listOf(403, 404, 409))
-                        com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
-                    android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show()
-                } finally { sending = false }
+                    return@launch
+                } finally {
+                    sending = false
+                }
+
+                if (value == "YES") {
+                    sessionRoute = null
+                    while (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid) {
+                        try {
+                            val updatedRoute = backendRepository.sessionStatus(notice.session).selectedRoute
+                            if (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid) {
+                                sessionRoute = updatedRoute
+                            }
+                            break
+                        } catch (error: CancellationException) { throw error }
+                        catch (error: Exception) {
+                            Log.w("SafePathMain", "Could not refresh route after deviation response", error)
+                            if ((error as? retrofit2.HttpException)?.code() in listOf(403, 404)) break
+                            delay(3_000)
+                        }
+                    }
+                }
             }
         }
-        AlertDialog(onDismissRequest = {}, title = { Text("경로를 다시 찾을까요?") },
-            text = { Text("선택한 경로에서 벗어났습니다.") },
-            confirmButton = { TextButton(enabled = !sending, onClick = { answer("YES") }) { Text("재탐색") } },
-            dismissButton = { TextButton(enabled = !sending, onClick = { answer("NO") }) { Text("기존 경로 유지") } })
+        RouteDeviationScreen(
+            sending = sending,
+            error = answerError,
+            onReroute = { answer("YES") },
+            onKeepRoute = { answer("NO") },
+        )
     }
     fun startLocationSharing(userId: String, channel: String) {
         val intent = android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java)
@@ -129,6 +158,8 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     }
     var journeyPending by remember(uid) { mutableStateOf(sessionId != null) }
     val journeyActive = sessionId != null
+    val phoneVoice by com.example.safepath_test1.session.phoneVoiceState.collectAsState()
+    var pendingRiskSession by remember(sessionId) { mutableStateOf<String?>(null) }
     var confirmedRiskSession by remember(sessionId) { mutableStateOf<String?>(null) }
     val sosBlocked = journeyActive && (watchAlertAt != null ||
         (confirmedRiskSession != null && confirmedRiskSession == sessionId))
@@ -139,11 +170,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         while (true) {
             try {
                 val userId = accountId ?: AccountRepository(context).profile().userId.also { accountId = it }
-                val confirmed = backendRepository.riskEvents(userId).any {
-                    it.userId == userId && it.sessionId == activeSession && it.status == "CONFIRMED"
+                val events = backendRepository.riskEvents(userId).filter {
+                    it.userId == userId && it.sessionId == activeSession
                 }
+                val confirmed = events.any { it.status == "CONFIRMED" }
+                val pending = events.any { it.status == "PENDING" }
                 if (sessionId == activeSession && FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
                     confirmedRiskSession = activeSession.takeIf { confirmed }
+                    pendingRiskSession = activeSession.takeIf { pending }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -184,7 +218,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     sessions.getString("$uid.channel", null)?.let { channel ->
                         com.example.safepath_test1.session.LocationQueue(context).use { it.clear(uid, channel) }
                     }
-                    sessions.edit().remove(uid).remove("$uid.channel").apply()
+                    sessions.edit().remove(uid).remove("$uid.channel").remove("$uid.phone_voice").apply()
                     context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                     sessionId = null; JourneyEndAuth.clear()
                     android.widget.Toast.makeText(context, "서버에 활성 귀가 세션이 없어 복구할 수 없습니다.", android.widget.Toast.LENGTH_LONG).show()
@@ -216,9 +250,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     LaunchedEffect(permissionRevision) {
         hasLocationPermission = isLocationPermissionGranted(context)
     }
+    val trail = remember(uid, sessionId) { com.example.safepath_test1.ui.home.JourneyTrail() }
+    var travelledLine by remember(uid, sessionId) { mutableStateOf<String?>(null) }
     AppLocationTracker(context, hasLocationPermission) { location, _, measuredAt ->
-        currentLocation = location
-        locationUpdatedAt = measuredAt
+        if (!journeyActive || trail.append(location, measuredAt)) {
+            currentLocation = location
+            locationUpdatedAt = measuredAt
+            if (journeyActive) travelledLine = trail.line()
+        }
     }
 
     val tab = SafePathTab.entries.find { it.name == selectedTab } ?: SafePathTab.Home
@@ -231,6 +270,11 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             Modifier.fillMaxSize()
                 .background(if (tab == SafePathTab.Home) Color.White else AppBackground)
     ) {
+        com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(
+            viewerLocation = currentLocation,
+            modifier = if (tab == SafePathTab.Guardian) Modifier.fillMaxSize().padding(bottom = 100.dp) else Modifier.size(0.dp),
+            onBack = { selectedTab = SafePathTab.Friends.name },
+        )
         when (tab) {
             SafePathTab.Home ->
                 HomeScreen(
@@ -240,7 +284,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     journeyActive = journeyActive,
                     journeyPending = journeyPending,
                     sessionRoute = sessionRoute,
-                    onJourneyStart = { route, _, destinationName, selectedRegistrations, _, _, _, _, routeType ->
+                    travelledLine = travelledLine,
+                    safetyStatus = when {
+                        confirmedRiskSession == sessionId && sessionId != null -> "EMERGENCY"
+                        pendingRiskSession == sessionId && sessionId != null -> "RISK_SUSPECTED"
+                        phoneVoice?.uid == uid && phoneVoice?.sessionId == sessionId && sessionId != null -> phoneVoice?.status
+                        else -> null
+                    },
+                    onJourneyStart = { route, _, destinationName, selectedRegistrations, _, _, _, _, routeType, phoneVoiceEnabled ->
                         if (journeyPending || sessionId != null) {
                             android.widget.Toast.makeText(context, "이미 진행 중인 귀가가 있습니다.", android.widget.Toast.LENGTH_LONG).show()
                         } else {
@@ -267,7 +318,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 val session = backendRepository.startSession(selected.map { it.guardianId }, serverRoute)
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = session.channelId
-                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).commit()) {
+                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).putBoolean("$user.phone_voice", phoneVoiceEnabled).commit()) {
                                     runCatching { backendRepository.endSession(session.id) }
                                     error("세션을 기기에 저장하지 못했습니다.")
                                 }
@@ -304,7 +355,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 sessions.getString("$user.channel", null)?.let { channel ->
                                     com.example.safepath_test1.session.LocationQueue(context).use { it.clear(user, channel) }
                                 }
-                                sessions.edit().remove(user).remove("$user.channel").apply(); sessionId = null; sessionRoute = null; JourneyEndAuth.clear()
+                                sessions.edit().remove(user).remove("$user.channel").remove("$user.phone_voice").apply(); sessionId = null; sessionRoute = null; JourneyEndAuth.clear()
+                                selectedTab = SafePathTab.Home.name
+                                destination = PlaceSelection()
+                                origin = currentLocation?.let { PlaceSelection("현재 위치", it.latitude, it.longitude) } ?: PlaceSelection()
                                 android.widget.Toast.makeText(context, "귀가 세션이 종료되었습니다.", android.widget.Toast.LENGTH_LONG).show()
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show() }
@@ -326,7 +380,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 modifier = Modifier.navigationBarsPadding().padding(bottom = 88.dp),
                 onMonitor = { selectedTab = SafePathTab.Guardian.name },
             )
-            SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(viewerLocation = currentLocation, modifier = Modifier.padding(bottom = 100.dp), onBack = { selectedTab = SafePathTab.Friends.name })
+            SafePathTab.Guardian -> Unit
             SafePathTab.Profile ->
                 ProfileScreen(
                     hasLocationPermission = hasLocationPermission,

@@ -12,7 +12,7 @@ fun shareFriendInvite(context: Context, inviteCode: String): String? {
             setPackage("com.kakao.talk")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "SafePath 친구 초대예요. 수락하면 서로 친구가 되어 각자의 귀가를 볼 수 있어요.\n${guardianInviteUrl(inviteCode)}\n\n링크가 열리지 않으면 SafePath 친구 탭에서 초대 링크 또는 아래 코드를 입력해 주세요.\n$inviteCode",
+                "SafePath 친구 초대예요. 수락하면 서로 친구가 되어 각자의 귀가를 볼 수 있어요.\n${guardianInviteUrl(inviteCode)}",
             )
         }
     return try {
