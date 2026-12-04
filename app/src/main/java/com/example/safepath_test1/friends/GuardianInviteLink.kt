@@ -1,6 +1,7 @@
 package com.example.safepath_test1.friends
 
 import android.content.Intent
+import android.content.Context
 import java.net.URI
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,16 +23,29 @@ internal fun parseGuardianInvite(input: String): String? {
 }
 
 internal object GuardianInviteLink {
+    private const val Store = "pending_guardian_invite"
+    private const val Key = "code"
     private val pending = MutableStateFlow<String?>(null)
     val code = pending.asStateFlow()
 
-    fun receive(intent: Intent?) {
-        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
-        if (!link.startsWith("https://$InviteHost$InvitePath?code=")) return
-        parseGuardianInvite(link)?.let { pending.value = it }
+    fun restore(context: Context) {
+        pending.value = context.getSharedPreferences(Store, Context.MODE_PRIVATE).getString(Key, null)
+            ?.takeIf { inviteCodePattern.matches(it) }
     }
 
-    fun consume(code: String) {
-        pending.compareAndSet(code, null)
+    fun receive(context: Context, intent: Intent?) {
+        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
+        if (!link.startsWith("https://$InviteHost$InvitePath?code=")) return
+        parseGuardianInvite(link)?.let {
+            context.getSharedPreferences(Store, Context.MODE_PRIVATE).edit().putString(Key, it).apply()
+            pending.value = it
+            intent.data = null
+        }
+    }
+
+    fun consume(context: Context, code: String) {
+        if (pending.compareAndSet(code, null)) {
+            context.getSharedPreferences(Store, Context.MODE_PRIVATE).edit().remove(Key).apply()
+        }
     }
 }

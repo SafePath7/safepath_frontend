@@ -11,5 +11,6 @@
          code should not be swept up into a device backup. -->
     <exclude domain="sharedpref" path="safe_path_guardians.xml" />
     <exclude domain="sharedpref" path="safe_path_server_friends.xml" />
+    <exclude domain="sharedpref" path="pending_guardian_invite.xml" />
     <exclude domain="sharedpref" path="safepath_wear_pairing.xml" />
 </full-backup-content>

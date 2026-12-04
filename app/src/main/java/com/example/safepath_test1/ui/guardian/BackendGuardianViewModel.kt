@@ -100,7 +100,7 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
         }
     }
 
-    private fun perform(action: suspend (String) -> Unit) {
+    private fun perform(invitationErrors: Boolean = false, action: suspend (String) -> Unit) {
         val uid = accountUid ?: return
         if (mutableState.value.busy) return
         mutableState.update { it.copy(busy = true, error = null, notice = null) }
@@ -111,7 +111,9 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (accountUid == uid) mutableState.update { it.copy(error = accountErrorMessage(error)) }
+                if (accountUid == uid) mutableState.update {
+                    it.copy(error = if (invitationErrors) invitationErrorMessage(error) else accountErrorMessage(error))
+                }
             } finally {
                 if (accountUid == uid) mutableState.update { it.copy(busy = false) }
             }
@@ -136,11 +138,11 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
         mutableState.update { it.copy(inviteCode = invitation.code) }
     }
 
-    fun acceptInvite(code: String) = perform { uid ->
+    fun acceptInvite(code: String) = perform(invitationErrors = true) { uid ->
         val registration = backend.acceptGuardianInvitation(code)
         check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
         check(registration.status == "ACCEPTED") { "초대를 수락하지 못했습니다." }
-        mutableState.update { it.copy(acceptedInvite = registration.userName) }
+        mutableState.update { it.copy(acceptedInvite = code) }
         load(uid)
         loadFriends(uid)
     }
@@ -269,4 +271,20 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
         job?.cancel()
         super.onCleared()
     }
+}
+
+private fun invitationErrorMessage(error: Exception): String {
+    val response = (error as? HttpException)?.response()
+    if (response?.code() in listOf(400, 404, 409)) {
+        val detail = response?.errorBody()?.let { body ->
+            runCatching {
+                val source = body.source()
+                source.request(4097)
+                require(source.buffer().size() <= 4096)
+                org.json.JSONObject(source.buffer().clone().readUtf8()).optString("detail")
+            }.getOrNull()
+        }
+        if (!detail.isNullOrBlank()) return detail
+    }
+    return accountErrorMessage(error)
 }

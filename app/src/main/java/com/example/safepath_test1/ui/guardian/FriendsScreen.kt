@@ -53,7 +53,6 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
         invite?.let { code ->
             inviteInput = code
             showInvite = true
-            GuardianInviteLink.consume(code)
         }
     }
     LaunchedEffect(state.inviteCode) {
@@ -63,10 +62,11 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
         }
     }
     LaunchedEffect(state.acceptedInvite) {
-        state.acceptedInvite?.let { name ->
+        state.acceptedInvite?.let { code ->
+            GuardianInviteLink.consume(context, code)
             showInvite = false
             inviteInput = ""
-            Toast.makeText(context, "${name}님의 보호자로 등록됐어요.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "서로 친구가 되었어요.", Toast.LENGTH_LONG).show()
             model.consumeAcceptedInvite()
         }
     }
@@ -128,7 +128,7 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
             title = { Text("친구 추가") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("카카오톡으로 초대를 보내고, 상대가 수락하면 보호자로 연결돼요.")
+                    Text("상대가 초대를 수락하면 서로 친구가 되어 각자의 귀가를 볼 수 있어요.")
                     OutlinedButton(enabled = !state.busy, onClick = model::issueInvite) {
                         Text("카카오톡으로 초대 보내기")
                     }
@@ -141,7 +141,7 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
                         isError = inviteInput.isNotBlank() && code == null,
                         supportingText = { if (inviteInput.isNotBlank() && code == null) Text("초대 링크 또는 코드를 확인해 주세요.") },
                     )
-                    if (code != null) Text("수락하면 초대한 사람의 위치, 귀가 상태와 개인정보를 볼 수 있는 보호자로 등록됩니다.")
+                    if (code != null) Text("수락하면 서로 친구가 되어 각자의 귀가를 볼 수 있어요. 서로의 위치, 귀가 상태와 개인정보 조회 권한이 허용됩니다.")
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
