@@ -118,8 +118,10 @@ fun HomeScreen(
     hasLocationPermission: Boolean,
     journeyActive: Boolean,
     journeyPending: Boolean,
+    travelledLine: String?,
+    safetyStatus: String?,
     sessionRoute: com.example.safepath_test1.api.SelectedRouteBody?,
-    onJourneyStart: (com.example.safepath_test1.location.RouteResult?, String, String, List<String>, Double?, Double?, Double?, Double?, String) -> Unit,
+    onJourneyStart: (com.example.safepath_test1.location.RouteResult?, String, String, List<String>, Double?, Double?, Double?, Double?, String, Boolean) -> Unit,
     onJourneyEnd: () -> Unit,
     origin: PlaceSelection,
     destination: PlaceSelection,
@@ -176,7 +178,6 @@ fun HomeScreen(
             endAuthenticationCancellation?.cancel()
         }
     }
-    var selectedTestRoute by rememberSaveable { mutableStateOf<String?>(null) }
     var destinationConfirmation by remember { mutableIntStateOf(0) }
     var inputError by rememberSaveable { mutableStateOf<String?>(null) }
     var favoriteLabel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -241,8 +242,6 @@ fun HomeScreen(
             else -> multiRouteResult?.recommendedRoute
         }
 
-    val activeRouteColor = "#1769E0"
-
     val sessionLine = remember(sessionRoute) {
         sessionRoute?.let { route ->
             val points = org.json.JSONArray()
@@ -285,7 +284,7 @@ fun HomeScreen(
 
     LaunchedEffect(journeyActive) {
         if (journeyActive) stage = "navigation"
-        else if (stage == "navigation") stage = "departure"
+        else if (stage == "navigation") stage = "search"
     }
 
     if (stage == "departure") {
@@ -299,10 +298,10 @@ fun HomeScreen(
             onBack = { stage = "routes" },
             journeyActive = journeyActive,
             journeyPending = journeyPending,
-            onJourneyStart = { names, pin ->
+            onJourneyStart = { names, pin, phoneVoiceEnabled ->
                 val prepared = runCatching { com.example.safepath_test1.session.JourneyEndAuth.setEndPin(pin) }.isSuccess
                 if (prepared) {
-                    onJourneyStart(activeRoute, origin.name, destination.name, names, origin.latitude, origin.longitude, destination.latitude, destination.longitude, routeType)
+                    onJourneyStart(activeRoute, origin.name, destination.name, names, origin.latitude, origin.longitude, destination.latitude, destination.longitude, routeType, phoneVoiceEnabled)
                 } else {
                     Toast.makeText(context, "종료 비밀번호를 안전하게 설정할 수 없습니다.", Toast.LENGTH_LONG).show()
                 }
@@ -317,14 +316,16 @@ fun HomeScreen(
             currentLocation = currentLocation,
             hasLocationPermission = hasLocationPermission,
             recenterToken = recenterToken,
+            followPosition = stage == "navigation",
+            travelledRouteGeoJson = travelledLine.takeIf { stage == "navigation" },
             showSafetyFacilities = showSafetyFacilities,
             facilityRetry = facilityRetry,
             onFacilityStatus = { type, success ->
                 if (success) failedFacilities.remove(type) else failedFacilities[type] = true
             },
             destinationPoint = if (stage == "navigation") sessionRoute?.coordinates?.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) } else destinationPoint,
-            routeLineGeoJson = if (stage == "navigation") sessionLine ?: selectedTestRoute else activeRoute?.geoJsonLineString,
-            routeLineColor = activeRouteColor,
+            routeLineGeoJson = if (stage == "navigation") sessionLine else activeRoute?.geoJsonLineString,
+            originPoint = if (stage == "navigation") sessionRoute?.coordinates?.firstOrNull()?.let { GeoPoint(it.latitude, it.longitude) } else null,
             alternativeRouteLines =
                 if (stage == "routes")
                     listOfNotNull(
@@ -609,7 +610,7 @@ fun HomeScreen(
                         }
                         Button(
                             shape = MaterialTheme.shapes.small,
-                            onClick = { selectedTestRoute = activeRoute?.geoJsonLineString; stage = "departure" },
+                            onClick = { stage = "departure" },
                             enabled = activeRoute != null && (tallScreen || !routePagerState.isScrollInProgress),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         ) {
@@ -741,6 +742,24 @@ fun HomeScreen(
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(sessionRoute?.destinationName?.takeIf { it.isNotBlank() } ?: "안전귀가 중", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(if (progress != null) "남은 거리 ${formatDistance(progress.remainingMeters.toInt())} · 도착 예정 ${arrival}" else if (currentLocation == null) "현재 위치를 확인하고 있어요" else "경로 정보를 확인할 수 없어요", color = TextMuted, style = MaterialTheme.typography.bodyMedium)
+                    val statusText = when (safetyStatus) {
+                        "EMERGENCY" -> "위험"
+                        "RISK_SUSPECTED" -> "위험 의심"
+                        "SAFE" -> "안전"
+                        "CHECKING" -> "음성 분석 준비 중"
+                        "UNAVAILABLE" -> "음성 분석 상태를 확인할 수 없어요"
+                        else -> "안전 상태 확인 중"
+                    }
+                    Text(
+                        statusText,
+                        color = when (safetyStatus) {
+                            "EMERGENCY" -> MaterialTheme.colorScheme.error
+                            "RISK_SUSPECTED" -> Color(0xFFAA5C00)
+                            "SAFE" -> com.example.safepath_test1.ui.theme.SafeGreen
+                            else -> TextMuted
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
                     Text("위치 공유 상태는 알림에서 확인하세요", color = TextMuted, style = MaterialTheme.typography.bodySmall)
                     Text(locationUpdatedAt?.let {
                         "마지막 위치 갱신 " + java.text.SimpleDateFormat("M월 d일 a h:mm:ss", java.util.Locale.KOREA).format(java.util.Date(it))

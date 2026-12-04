@@ -74,7 +74,7 @@ fun DepartureScreen(
     onBack: () -> Unit,
     journeyActive: Boolean,
     journeyPending: Boolean,
-    onJourneyStart: (List<String>, String) -> Unit,
+    onJourneyStart: (List<String>, String, Boolean) -> Unit,
     onJourneyEnd: () -> Unit,
     route: com.example.safepath_test1.location.RouteResult? = null,
     modifier: Modifier = Modifier,
@@ -82,6 +82,11 @@ fun DepartureScreen(
     val context = LocalContext.current
     val guardians = remember { readServerGuardians(context) }
     var selected by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var phoneVoiceEnabled by rememberSaveable { mutableStateOf(false) }
+    val microphonePermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> phoneVoiceEnabled = granted }
+
     var pin by remember { mutableStateOf("") }
     var useBiometric by remember { mutableStateOf(com.example.safepath_test1.session.BiometricSessionSigner.isAvailable(context)) }
     var authenticating by remember { mutableStateOf(false) }
@@ -211,6 +216,37 @@ fun DepartureScreen(
                 color = TextMuted,
                 style = MaterialTheme.typography.bodySmall,
             )
+            Surface(color = FieldBg, shape = MaterialTheme.shapes.medium) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("휴대폰 음성 감지", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "안전귀가 중 마이크 음성을 AI 서버로 보내 구조 요청을 감지해요.",
+                            color = TextMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(
+                        checked = phoneVoiceEnabled,
+                        enabled = !journeyPending && !authenticating,
+                        onCheckedChange = { enabled ->
+                            if (enabled && androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context, android.Manifest.permission.RECORD_AUDIO,
+                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                            ) {
+                                microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                phoneVoiceEnabled = enabled
+                            }
+                        },
+                    )
+                }
+            }
+
         }
         Button(
             shape = MaterialTheme.shapes.small,
@@ -241,7 +277,7 @@ fun DepartureScreen(
                             authenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(activity, alias, challenge,
                                 onSigned = {
                                     if (authenticationScopeActive.get()) {
-                                        authenticating = false; client.biometricKeyAlias = alias; onJourneyStart(names, pin)
+                                        authenticating = false; client.biometricKeyAlias = alias; onJourneyStart(names, pin, phoneVoiceEnabled)
                                     } else runCatching { com.example.safepath_test1.session.BiometricSessionSigner.deleteKey(alias) }
                                 },
                                 onFallback = {
@@ -253,7 +289,7 @@ fun DepartureScreen(
                                     }
                                 })
                         }
-                    } else onJourneyStart(names, pin)
+                    } else onJourneyStart(names, pin, phoneVoiceEnabled)
                 }
             },
             enabled = !journeyActive && !journeyPending && !authenticating && route != null && selected.isNotEmpty() && (useBiometric || pin.length == 4),

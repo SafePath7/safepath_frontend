@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
 
@@ -27,7 +28,7 @@
     android:theme="@style/Theme.SafePath"
   >
 
-        <service android:name=".session.JourneyLocationService" android:exported="false" android:foregroundServiceType="location" />
+        <service android:name=".session.JourneyLocationService" android:exported="false" android:foregroundServiceType="location|microphone" />
 
         <service android:name=".api.SafePathMessagingService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
@@ -42,12 +43,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="safepath.site" android:path="/guardian-invite" />
             </intent-filter>
         </activity>
 

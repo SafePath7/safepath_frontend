@@ -16,8 +16,8 @@ internal class AuthenticatedBackend(context: Context, private val readTimeoutSec
     private val applicationContext = context.applicationContext
     private val auth: FirebaseAuth get() = FirebaseAuth.getInstance()
 
-    fun <T> createApi(type: Class<T>): T {
-        val url = checkedAccountBaseUrl(applicationContext.getString(R.string.safepath_api_base_url), BuildConfig.DEBUG)
+    fun <T> createApi(type: Class<T>, baseUrlResource: Int = R.string.safepath_api_base_url): T {
+        val url = checkedAccountBaseUrl(applicationContext.getString(baseUrlResource), BuildConfig.DEBUG)
         val client = OkHttpClient.Builder()
             .retryOnConnectionFailure(false)
             .followRedirects(false)
