@@ -46,15 +46,6 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
     var error by remember(uid) { mutableStateOf<String?>(null) }
     var loading by remember(uid) { mutableStateOf(true) }
     var selectedId by remember(uid) { mutableStateOf<String?>(null) }
-    val prefs = remember(context) { context.getSharedPreferences("guardian_sos", android.content.Context.MODE_PRIVATE) }
-    var lastSos by remember(uid) { mutableStateOf(uid?.let { prefs.getString(it, null) }) }
-    DisposableEffect(uid, prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
-            if (key == uid && uid != null) lastSos = store.getString(uid, null)
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
     val target by com.example.safepath_test1.api.NotificationNavigation.openProtection.collectAsState()
     var notice by remember(uid) { mutableStateOf<String?>(null) }
     LaunchedEffect(uid, revision, target) {
@@ -79,8 +70,8 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                     sender != null -> api.activeSession(sender.userId)?.id?.takeIf { id -> active.any { it.id == id } }
                     else -> null
                 }
-                notice = if (alert.type == "SOS") "${sender?.userName ?: "보호 대상자"}님의 긴급 SOS 요청" else if (selectedId != null) null else if (alert.type == "SESSION_ENDED") "${sender?.userName ?: "보호 대상자"}의 귀가 세션이 종료되었습니다." else "이 알림에 해당하는 진행 중인 귀가를 확인할 수 없습니다."
-                if (alert.type == "SOS") prefs.edit().putString(uid, notice + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date())).apply()
+                notice = if (selectedId == null && alert.type !in setOf("SOS", "SESSION_ENDED"))
+                    "이 알림에 해당하는 진행 중인 귀가를 확인할 수 없습니다." else null
                 com.example.safepath_test1.api.NotificationNavigation.consume(alert)
             }
             val latestStatuses = rows.associate { it.id to it.status }
@@ -148,7 +139,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
     if (selected != null) {
         BackHandler { selectedId = null }
         Box(modifier.fillMaxSize()) {
-            ActiveGuardianDetail(selected, viewerLocation, notice ?: lastSos, live, { live = it }, onBack = { selectedId = null }, modifier = Modifier.fillMaxSize())
+            ActiveGuardianDetail(selected, viewerLocation, live, { live = it }, onBack = { selectedId = null }, modifier = Modifier.fillMaxSize())
             GuardianBackButton(onBack = { selectedId = null }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp))
         }
         return
@@ -172,7 +163,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                 }
             }
         }
-        (notice ?: lastSos)?.let { Text(it, color = DangerRed) }
+        notice?.let { Text(it, color = DangerRed) }
         Text("진행 중인 귀가", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextMain)
         when {
             loading -> GuardianStatePanel("귀가 정보를 확인하고 있어요", "잠시만 기다려 주세요.")
@@ -215,7 +206,7 @@ private fun GuardianBackButton(onBack: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation: GeoPoint?, notice: String?, live: Boolean, setLive: (Boolean) -> Unit, onBack: () -> Unit, modifier: Modifier) {
+private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation: GeoPoint?, live: Boolean, setLive: (Boolean) -> Unit, onBack: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val uid = FirebaseAuth.getInstance().currentUser?.uid
     var route by remember(session.id, uid) { mutableStateOf<com.example.safepath_test1.api.SelectedRouteBody?>(null) }
@@ -321,7 +312,6 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
         }
         Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), shadowElevation = 4.dp) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                notice?.let { Text(it, color = DangerRed, fontWeight = FontWeight.Bold) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("실시간 위치", Modifier.weight(1f))
                     Switch(checked = live, onCheckedChange = setLive)

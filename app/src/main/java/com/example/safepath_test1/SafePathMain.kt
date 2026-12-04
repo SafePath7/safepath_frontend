@@ -448,7 +448,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             selectedTab = tab,
             onTabSelected = { selectedTab = it.name },
             modifier = Modifier.align(Alignment.BottomCenter),
-            trailingButton = sosButton,
+            trailingButton = if (journeyActive) sosButton else null,
         )
 
         if (sentSos) {
