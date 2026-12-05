@@ -69,6 +69,8 @@ internal interface AiApi {
         @Part("lng") lng: RequestBody?,
         @Part("accuracy_m") accuracyM: RequestBody?,
         @Part("location_at") locationAt: RequestBody?,
+        @Part("recording") recording: RequestBody?,
+        @Part("event_id") eventId: RequestBody?,
     ): AiAnalyzeResult
 }
 
@@ -80,7 +82,7 @@ internal interface AiApi {
  * 401 본문이 expired_token이면 토큰을 새로 받아 한 번만 다시 보낸다.
  * no_token·invalid_token이면 다시 보내지 않고 로그만 남긴다(로그인 상태 확인이 필요하다).
  */
-internal class AiRepository(context: Context) {
+internal class AiRepository(private val context: Context) {
     // 세션 시작 직후 첫 분석은 10초를 넘기도 한다. 공개 Caddy가 60초까지 기다리므로 그 안에서 넉넉히 기다린다.
     private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 30)
     private val api: AiApi by lazy {
@@ -90,7 +92,7 @@ internal class AiRepository(context: Context) {
     suspend fun analyze(request: AiAnalyzeRequest): AiAnalyzeResult {
         val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
         return try {
-            send(request, idToken(user, forceRefresh = false))
+            send(request, user.uid, idToken(user, forceRefresh = false))
         } catch (e: HttpException) {
             if (e.code() != 401) throw e
             val reason = e.response()?.errorBody()?.string().orEmpty()
@@ -99,14 +101,18 @@ internal class AiRepository(context: Context) {
                 throw e
             }
             Log.i(TAG, "AI token expired; retrying once with a refreshed token")
-            send(request, idToken(user, forceRefresh = true))
+            send(request, user.uid, idToken(user, forceRefresh = true))
         }
     }
 
     private suspend fun idToken(user: FirebaseUser, forceRefresh: Boolean): String =
         user.getIdToken(forceRefresh).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
 
-    private suspend fun send(request: AiAnalyzeRequest, token: String): AiAnalyzeResult {
+    private suspend fun send(request: AiAnalyzeRequest, uid: String, token: String): AiAnalyzeResult {
+        if (!com.example.safepath_test1.session.isCurrentRecordingSession(context, uid, request.sessionId)) {
+            error("Journey is no longer active")
+        }
+        val event = com.example.safepath_test1.session.confirmedRecordingEvent(context, uid, request.sessionId)
         val file =
             MultipartBody.Part.createFormData(
                 "file",
@@ -125,6 +131,8 @@ internal class AiRepository(context: Context) {
             lng = location?.let { text(it.lng.toString()) },
             accuracyM = location?.accuracyM?.let { text(it.toString()) },
             locationAt = location?.let { text(it.at.toString()) },
+            recording = event?.let { text("1") },
+            eventId = event?.let { text(it.toString()) },
         )
     }
 

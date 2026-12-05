@@ -58,6 +58,7 @@ class JourneyLocationService : Service() {
     private var retryDelayMillis = 1_000L
     private var sender: Job? = null
     private var phoneVoice: Job? = null
+    private var riskRecording: Job? = null
     private var inFlightTimestamp: Long? = null
     private var sentAt = 0L
     private lateinit var locations: LocationManager
@@ -91,6 +92,7 @@ class JourneyLocationService : Service() {
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return stopAndReturn()
         if (ownerUid == uid && channelId == channel) return START_NOT_STICKY
+        riskRecording?.cancel()
         phoneVoice?.cancel()
         phoneVoice = null
         socket?.cancel()
@@ -109,6 +111,9 @@ class JourneyLocationService : Service() {
             } catch (e: SecurityException) {
                 Log.w("JourneyLocation", "Location permission unavailable", e)
             }
+        }
+        getSharedPreferences("backend_sessions", MODE_PRIVATE).getString(uid, null)?.let { session ->
+            riskRecording = scope.launch { monitorRiskRecording(applicationContext, uid, session) }
         }
         startPhoneVoice(uid, channel)
         connect()

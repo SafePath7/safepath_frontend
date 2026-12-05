@@ -57,6 +57,8 @@ internal interface PhoneVoiceAnalysisApi {
         @Part("session_id") session: RequestBody,
         @Part("seq") sequence: RequestBody,
         @Part("captured_at") capturedAt: RequestBody,
+        @Part("recording") recording: RequestBody?,
+        @Part("event_id") eventId: RequestBody?,
     ): PhoneVoiceResult
 }
 
@@ -116,11 +118,14 @@ internal suspend fun detectPhoneVoice(context: Context, uid: String, session: St
         )
         suspend fun send(refresh: Boolean): PhoneVoiceResult? {
             val token = user.getIdToken(refresh).await().token ?: return null
-            if (auth.currentUser?.uid != uid) return null
+            if (!isCurrentRecordingSession(context, uid, session)) return null
+            val confirmedEventId = confirmedRecordingEvent(context, uid, session)
             return api.analyze(
                 "Bearer $token", file, RequestBody.create(textType, session),
                 RequestBody.create(textType, frame.sequence.toString()),
                 RequestBody.create(textType, frame.capturedAt.toString()),
+                confirmedEventId?.let { RequestBody.create(textType, "1") },
+                confirmedEventId?.let { RequestBody.create(textType, it.toString()) },
             )
         }
         try {

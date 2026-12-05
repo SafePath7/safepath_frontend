@@ -1,0 +1,46 @@
+package com.example.safepath_test1.session
+
+import android.content.Context
+import android.util.Log
+import com.example.safepath_test1.api.BackendRepository
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+
+private data class RiskRecording(val uid: String, val sessionId: String, val eventId: Long)
+private val recording = MutableStateFlow<RiskRecording?>(null)
+
+internal fun isCurrentRecordingSession(context: Context, uid: String, sessionId: String): Boolean =
+    FirebaseAuth.getInstance().currentUser?.uid == uid &&
+        context.getSharedPreferences("backend_sessions", Context.MODE_PRIVATE).getString(uid, null) == sessionId
+
+internal fun confirmedRecordingEvent(context: Context, uid: String, sessionId: String): Long? =
+    recording.value?.takeIf {
+        it.uid == uid && it.sessionId == sessionId && isCurrentRecordingSession(context, uid, sessionId)
+    }?.eventId
+
+internal suspend fun monitorRiskRecording(context: Context, uid: String, sessionId: String) {
+    val repository = BackendRepository(context)
+    try {
+        while (isCurrentRecordingSession(context, uid, sessionId)) {
+            try {
+                val confirmed = repository.riskEvents(sessionId = sessionId).filter {
+                    it.sessionId == sessionId && it.status == "CONFIRMED"
+                }
+                if (!isCurrentRecordingSession(context, uid, sessionId)) break
+                val previous = confirmedRecordingEvent(context, uid, sessionId)
+                val event = confirmed.firstOrNull { it.id == previous } ?: confirmed.maxByOrNull { it.id }
+                recording.value = event?.let { RiskRecording(uid, sessionId, it.id) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("RiskRecording", "Could not refresh confirmed event", error)
+            }
+            delay(3_000)
+        }
+    } finally {
+        val previous = recording.value
+        if (previous?.uid == uid && previous.sessionId == sessionId) recording.compareAndSet(previous, null)
+    }
+}

@@ -33,6 +33,8 @@ import com.example.safepath_test1.ui.theme.SafeBlue
 
 @Composable
 internal fun RouteDeviationScreen(
+    remainingSeconds: Int,
+    onRetryTimeout: () -> Unit,
     sending: Boolean,
     error: String?,
     onReroute: () -> Unit,
@@ -77,24 +79,32 @@ internal fun RouteDeviationScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
+                    Text(
+                        if (remainingSeconds > 0) "응답까지 ${remainingSeconds}초" else "응답 시간이 지났어요",
+                        style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center,
+                    )
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Button(
                             onClick = onReroute,
-                            enabled = !sending,
+                            enabled = !sending && remainingSeconds > 0,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                             shape = RoundedCornerShape(16.dp),
                         ) { Text("경로 다시 찾기") }
                         OutlinedButton(
                             onClick = onKeepRoute,
-                            enabled = !sending,
+                            enabled = !sending && remainingSeconds > 0,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                             shape = RoundedCornerShape(16.dp),
                         ) { Text("실수예요, 원래 경로로 돌아갈게요") }
                         if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        if (remainingSeconds == 0 && error != null && !sending) {
+                            Button(onClick = onRetryTimeout) { Text("무응답 전송 다시 시도") }
+                        }
                     }
                 }
             }

@@ -67,14 +67,11 @@ internal fun GuardianRiskHistory(onClose: () -> Unit) {
                     protectedPeople.map { RiskHistoryPerson(it.userId, it.userName, it.id) }
             } else {
                 while (true) {
-                    val active = if (target.registrationId != null) {
+                    if (target.registrationId != null) {
                         check(backend.checkPermission(target.registrationId, "STATUS").allowed) { "위험 기록을 볼 권한이 없습니다." }
-                        backend.activeSession(target.userId)?.id
-                    } else {
-                        context.getSharedPreferences("backend_sessions", Context.MODE_PRIVATE).getString(uid, null)
                     }
                     events = backend.riskEvents(target.userId).filter {
-                        it.userId == target.userId && it.sessionId != active && it.status != "DISMISSED"
+                        it.userId == target.userId && it.status in setOf("CONFIRMED", "RESOLVED")
                     }.sortedByDescending { it.detectedAt }
                     page = page.coerceAtMost((events.orEmpty().size - 1).coerceAtLeast(0) / RiskHistoryPageSize)
                     error = null
@@ -108,7 +105,7 @@ internal fun GuardianRiskHistory(onClose: () -> Unit) {
                     val records = events
                     when {
                         records == null -> CircularProgressIndicator()
-                        records.isEmpty() -> Text("종료된 귀가의 위험 기록이 없습니다.")
+                        records.isEmpty() -> Text("확정된 위험 기록이 없습니다.")
                         else -> {
                             val pageCount = (records.size + RiskHistoryPageSize - 1) / RiskHistoryPageSize
                             val pageRecords = records.drop(page * RiskHistoryPageSize).take(RiskHistoryPageSize)
@@ -180,7 +177,9 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
             }
             if (plannedPoints.isNotEmpty() && travelledPoints.isNotEmpty()) return@LaunchedEffect
             savedRoute = withContext(Dispatchers.IO) {
-                riskRouteFile(context, event.sessionId)?.let { BitmapFactory.decodeFile(it.path) }
+                val snapshot = riskRouteFile(context, event.sessionId, event.id)
+                val legacy = riskRouteFile(context, event.sessionId)
+                (snapshot?.takeIf { it.exists() } ?: legacy)?.let { BitmapFactory.decodeFile(it.path) }
             }
             if (savedRoute != null) return@LaunchedEffect
             val locations = withContext(Dispatchers.IO) {
@@ -255,63 +254,70 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
         it.mediaType.equals("audio", ignoreCase = true) &&
             it.fileName?.endsWith("_full.wav", ignoreCase = true) == true
     }.sortedBy { it.uploadedAt }
-    LazyColumn(Modifier.heightIn(max = 410.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Text(formatRiskTimeInKorea(event.detectedAt))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (media == null && error == null) CircularProgressIndicator()
-            Text("당시 위치와 이동 경로", style = MaterialTheme.typography.titleSmall)
-            if (plannedPoints.isNotEmpty() || travelledPoints.isNotEmpty()) {
-                val actual = travelledPoints.ifEmpty { points }
-                SafePathKakaoMapView(
-                    currentLocation = actual.lastOrNull(),
-                    hasLocationPermission = actual.isNotEmpty(),
-                    recenterToken = 0,
-                    showSafetyFacilities = false,
-                    fitRouteInView = true,
-                    originPoint = plannedPoints.firstOrNull(),
-                    destinationPoint = plannedPoints.lastOrNull(),
-                    routeLineGeoJson = archivedRouteLine(plannedPoints),
-                    travelledRouteGeoJson = archivedRouteLine(actual),
-                    modifier = Modifier.fillMaxWidth().height(200.dp),
-                )
-                if (plannedPoints.isNotEmpty()) Text("파란색 · 예정 경로")
-                if (actual.isNotEmpty()) Text("빨간색 · 실제 이동 기록")
-            } else if (routeImage != null) {
-                Image(
-                    bitmap = routeImage.asImageBitmap(),
-                    contentDescription = "위험 기록에 저장된 위치를 연결한 경로 이미지",
-                    modifier = Modifier.fillMaxWidth().aspectRatio(2f),
-                )
-                Text(when {
-                    savedRoute != null -> "이 기기에 저장된 귀가 이동 경로"
-                    points.size == 1 -> "기록된 위치 1곳"
-                    else -> "파란색은 첫 위치, 빨간색은 마지막 위치"
-                })
-            } else if (!loadingRoute) {
-                Text("표시할 위치 기록이 없습니다.")
-            }
-            Text("당시 음성", style = MaterialTheme.typography.titleSmall)
-            if (media != null && audio.isEmpty()) Text("전체 녹음이 아직 등록되지 않았습니다.")
-            playError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Column(
+        Modifier.heightIn(max = 410.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(formatRiskTimeInKorea(event.detectedAt))
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (media == null && error == null) CircularProgressIndicator()
+        Text("당시 위치와 이동 경로", style = MaterialTheme.typography.titleSmall)
+        if (plannedPoints.isNotEmpty() || travelledPoints.isNotEmpty()) {
+            val actual = travelledPoints.ifEmpty { points }
+            SafePathKakaoMapView(
+                currentLocation = actual.lastOrNull(),
+                hasLocationPermission = actual.isNotEmpty(),
+                recenterToken = 0,
+                showSafetyFacilities = false,
+                fitRouteInView = true,
+                originPoint = plannedPoints.firstOrNull(),
+                destinationPoint = plannedPoints.lastOrNull(),
+                routeLineGeoJson = archivedRouteLine(plannedPoints),
+                travelledRouteGeoJson = archivedRouteLine(actual),
+                modifier = Modifier.fillMaxWidth().height(200.dp),
+            )
+            if (plannedPoints.isNotEmpty()) Text("파란색 · 예정 경로")
+            if (actual.isNotEmpty()) Text("빨간색 · 실제 이동 기록")
+        } else if (routeImage != null) {
+            Image(
+                bitmap = routeImage.asImageBitmap(),
+                contentDescription = "위험 기록에 저장된 위치를 연결한 경로 이미지",
+                modifier = Modifier.fillMaxWidth().aspectRatio(2f),
+            )
+            Text(when {
+                savedRoute != null -> "이 기기에 저장된 귀가 이동 경로"
+                points.size == 1 -> "기록된 위치 1곳"
+                else -> "파란색은 첫 위치, 빨간색은 마지막 위치"
+            })
+        } else if (!loadingRoute) {
+            Text("표시할 위치 기록이 없습니다.")
         }
-        items(audio, key = { it.id }) { clip ->
-            TextButton(onClick = { playing = if (playing == clip) null else clip }) {
-                Text(if (playing == clip) "중지" else "재생 · ${clip.fileName ?: "녹음"}")
+        Text("당시 음성", style = MaterialTheme.typography.titleSmall)
+        if (media != null && audio.isEmpty()) Text("전체 녹음이 아직 등록되지 않았습니다.")
+        playError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (audio.isNotEmpty()) {
+            LazyColumn(Modifier.weight(1f, fill = false)) {
+                items(audio, key = { it.id }) { clip ->
+                    TextButton(onClick = { playing = if (playing == clip) null else clip }) {
+                        Text(if (playing == clip) "중지" else "재생 · ${clip.fileName ?: "녹음"}")
+                    }
+                }
             }
         }
     }
 }
 
-private fun riskRouteFile(context: Context, sessionId: String): File? {
+private fun riskRouteFile(context: Context, sessionId: String, eventId: Long? = null): File? {
     val safeId = runCatching { java.util.UUID.fromString(sessionId).toString() }.getOrNull() ?: return null
-    return File(File(context.filesDir, "risk-routes"), "$safeId.png")
+    val name = if (eventId == null) "$safeId.png" else "$safeId-$eventId.png"
+    return File(File(context.filesDir, "risk-routes"), name)
 }
 
-internal suspend fun saveRiskRouteImage(context: Context, sessionId: String, points: List<GeoPoint>) {
+internal suspend fun saveRiskRouteImage(context: Context, sessionId: String, eventId: Long, points: List<GeoPoint>) {
     if (points.isEmpty()) return
     withContext(Dispatchers.IO) {
-        val file = riskRouteFile(context, sessionId) ?: return@withContext
+        val file = riskRouteFile(context, sessionId, eventId) ?: return@withContext
+        if (file.exists()) return@withContext
         file.parentFile?.mkdirs()
         val bitmap = riskRouteImage(points)
         val atomicFile = AtomicFile(file)

@@ -69,7 +69,13 @@ internal fun serverRouteType(value: String): String = when (value) {
 }
 data class RiskEventDetail(val id: Long, val userId: Long, val sessionId: String, val eventType: String, val description: String, val status: String, val detectedAt: String)
 data class GuardianPermissionResult(val allowed: Boolean)
-data class RiskEventRequest(val sessionId: String, val eventType: String, val description: String, val detectedAt: String)
+data class RiskEventRequest(
+    val sessionId: String,
+    val eventType: String,
+    val description: String,
+    val detectedAt: String,
+    val eventKey: String? = null,
+)
 data class RiskEventStatusRequest(val status: String)
 data class RiskEventResult(val id: Long, val sessionId: String, val eventType: String, val description: String, val status: String, val detectedAt: String)
 data class RiskMedia(val id: Long, val eventId: Long, val mediaType: String, val fileName: String?, val uploadedAt: String)

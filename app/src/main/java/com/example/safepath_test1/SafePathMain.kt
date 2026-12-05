@@ -76,6 +76,7 @@ import com.example.safepath_test1.api.AccountRepository
 import com.example.safepath_test1.api.accountErrorMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -121,10 +122,18 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             emptyList()
         }
     }
+    var riskRefresh by remember { mutableIntStateOf(0) }
     val question by deviationQuestion.collectAsState()
     question?.takeIf { it.uid == uid && it.session == sessionId }?.let { notice ->
         var sending by remember(notice) { mutableStateOf(false) }
         var answerError by remember(notice) { mutableStateOf<String?>(null) }
+        var timeoutAccepted by rememberSaveable(notice.id) { mutableStateOf(false) }
+        var timeoutEventId by rememberSaveable(notice.id) { mutableStateOf<Long?>(null) }
+        val detectedAt = rememberSaveable(notice.id) {
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date())
+        }
         fun answer(value: String) {
             if (sending) return
             sending = true
@@ -132,13 +141,29 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             scope.launch {
                 try {
                     if (deviationQuestion.value !== notice) return@launch
-                    backendRepository.answerDeviation(notice.session, notice.id, value)
+                    if (value != "TIMEOUT" || !timeoutAccepted) {
+                        backendRepository.answerDeviation(notice.session, notice.id, value)
+                        if (value == "TIMEOUT") timeoutAccepted = true
+                    }
+                    if (value == "TIMEOUT") {
+                        val eventId = timeoutEventId ?: backendRepository.createRiskEvent(
+                            com.example.safepath_test1.api.RiskEventRequest(
+                                sessionId = notice.session,
+                                eventType = "ROUTE_TIMEOUT",
+                                description = "경로 이탈 확인에 15초 동안 응답하지 않았습니다.",
+                                detectedAt = detectedAt,
+                                eventKey = notice.id,
+                            ),
+                        ).id.also { timeoutEventId = it }
+                        backendRepository.updateRiskEventStatus(eventId, "CONFIRMED")
+                        riskRefresh++
+                    }
                     deviationQuestion.compareAndSet(notice, null)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     val status = (error as? retrofit2.HttpException)?.code()
-                    if (status in listOf(403, 404, 409)) {
+                    if (status in listOf(403, 404, 409) && !(value == "TIMEOUT" && timeoutAccepted)) {
                         deviationQuestion.compareAndSet(notice, null)
                         android.widget.Toast.makeText(context, accountErrorMessage(error), android.widget.Toast.LENGTH_LONG).show()
                     } else {
@@ -168,7 +193,23 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 }
             }
         }
+        val deadline = rememberSaveable(notice.id) {
+            android.os.SystemClock.elapsedRealtime() + 15_000L
+        }
+        var remainingSeconds by remember(notice.id) { mutableIntStateOf(15) }
+        LaunchedEffect(notice.id, deadline) {
+            while (true) {
+                val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
+                remainingSeconds = ((remaining + 999) / 1_000).toInt()
+                if (remaining == 0L) break
+                delay((remaining - 1) % 1_000 + 1)
+            }
+            androidx.compose.runtime.snapshotFlow { sending }.first { !it }
+            if (deviationQuestion.value === notice) answer("TIMEOUT")
+        }
         RouteDeviationScreen(
+            remainingSeconds = remainingSeconds,
+            onRetryTimeout = { answer("TIMEOUT") },
             sending = sending,
             error = answerError,
             onReroute = { answer("YES") },
@@ -220,7 +261,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val checkVoiceRisk = voiceEventId != null && (voiceEventStatus == null || voiceEventStatus == "PENDING")
     val pendingRisk = checkVoiceRisk || riskEvents.any { statusOf(it) == "PENDING" }
     val sosBlocked = journeyActive && (watchAlertAt != null || confirmedRisk)
-    LaunchedEffect(uid, sessionId, voiceEventId) {
+    LaunchedEffect(uid, sessionId, voiceEventId, riskRefresh) {
         val activeSession = sessionId ?: return@LaunchedEffect
         val activeUid = uid ?: return@LaunchedEffect
         var accountId: Long? = null
@@ -365,6 +406,22 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         }
     }
 
+    val confirmedEventIds = riskEvents.filter { statusOf(it) == "CONFIRMED" }.map { it.id }
+    LaunchedEffect(uid, sessionId, confirmedEventIds, locationUpdatedAt) {
+        val activeSession = sessionId ?: return@LaunchedEffect
+        val route = trail.snapshot()
+        if (route.isEmpty()) return@LaunchedEffect
+        confirmedEventIds.forEach { eventId ->
+            try {
+                com.example.safepath_test1.ui.profile.saveRiskRouteImage(context, activeSession, eventId, route)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("SafePathMain", "Could not save confirmed risk route image", error)
+            }
+        }
+    }
+
     val tab = SafePathTab.entries.find { it.name == selectedTab } ?: SafePathTab.Home
     BackHandler(enabled = tab != SafePathTab.Home) {
         selectedTab = if (tab == SafePathTab.Guardian) SafePathTab.Friends.name else SafePathTab.Home.name
@@ -456,19 +513,11 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                             try {
                                 val user = uid ?: error("로그인이 필요합니다.")
                                 val id = sessionId ?: error("진행 중인 세션이 없습니다.")
-                                val capturedRoute = trail.snapshot()
                                 try { backendRepository.endSession(id) } catch (e: retrofit2.HttpException) { if (e.code() != 404) throw e }
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = sessions.getString("$user.channel", null)
                                 sessions.edit().remove(user).remove("$user.channel").remove("$user.phone_voice").remove("$user.guardians_session").remove("$user.guardian_names").apply()
                                 clearJourneyGuidance()
-                                try {
-                                    com.example.safepath_test1.ui.profile.saveRiskRouteImage(context, id, capturedRoute)
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    Log.w("SafePathMain", "Could not save ended journey route image", error)
-                                }
                                 selectedTab = SafePathTab.Home.name
                                 context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                                 JourneyEndAuth.forget(context, user, id)
