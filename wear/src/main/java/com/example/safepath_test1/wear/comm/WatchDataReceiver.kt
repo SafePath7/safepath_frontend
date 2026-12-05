@@ -2,6 +2,7 @@ package com.example.safepath_test1.wear.comm
 
 import android.content.Context
 import android.util.Log
+import com.example.safepath_test1.wear.state.isRouteDeviationOpen
 import com.example.safepath_test1.wear.state.isSosConfirmFresh
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
@@ -29,6 +30,9 @@ private const val TAG = "WatchDataReceiver"
  *   (워치가 쓴 RISK_ANSWER의 eventId가 같음)은 넘기지 않는다. 오래된 질문을 거르는 것은 AlertState가 한다.
  * - SOS 확인 창은 리스너로 온 것을 쓰고, 이미 있는 값은 아직 열려 있는 최근 창(OPEN)일 때만 넘긴다.
  *   그 밖의 이미 있는 값은 SOS 버튼을 막을지만 쓰도록 SYNC로 바꿔 넘긴다.
+ * - 경로 이탈 질문은 리스너로 온 것을 쓰고, 이미 있는 값은 마감 전의 열린 질문이면서 워치가 아직 답하지 않은
+ *   질문(워치가 쓴 ROUTE_DEVIATION_ANSWER의 questionId가 다름)일 때만 넘긴다.
+ *   앱이 꺼져 있을 때 온 질문은 WatchRouteDeviationListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
  *   앱이 꺼져 있을 때 폰이 연 창은 WatchSosConfirmListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
  */
 internal class WatchDataReceiver(
@@ -40,6 +44,7 @@ internal class WatchDataReceiver(
     private val onSosAck: (triggeredAt: Long) -> Unit,
     private val onRiskCheck: (RiskCheck) -> Unit,
     private val onSosConfirm: (SosConfirm) -> Unit,
+    private val onRouteDeviationCheck: (RouteDeviationCheck) -> Unit,
 ) {
     private val dataClient = Wearable.getDataClient(context)
 
@@ -68,6 +73,8 @@ internal class WatchDataReceiver(
                 // 질문과 워치의 답은 순서 없이 읽히므로 둘 다 모은 뒤에 판단한다.
                 var existingRiskCheck: RiskCheck? = null
                 var answeredEventId: String? = null
+                var existingDeviation: RouteDeviationCheck? = null
+                var answeredQuestionId: String? = null
                 for (i in 0 until dataItems.count) {
                     val item = dataItems[i]
                     when (item.uri.path) {
@@ -77,6 +84,14 @@ internal class WatchDataReceiver(
                             val dataMap = DataMapItem.fromDataItem(item).dataMap
                             answeredEventId = dataMap.getString(RiskAnswerKeys.EVENT_ID)
                         }
+                        DataLayerPaths.ROUTE_DEVIATION_CHECK ->
+                            existingDeviation =
+                                DataMapItem.fromDataItem(item).dataMap.toRouteDeviationCheck()
+                        DataLayerPaths.ROUTE_DEVIATION_ANSWER -> {
+                            val dataMap = DataMapItem.fromDataItem(item).dataMap
+                            answeredQuestionId =
+                                dataMap.getString(RouteDeviationAnswerKeys.QUESTION_ID)
+                        }
                         else -> handle(item, fromListener = false)
                     }
                 }
@@ -84,6 +99,13 @@ internal class WatchDataReceiver(
                 existingRiskCheck
                     ?.takeIf { it.eventId != answeredEventId }
                     ?.let(onRiskCheck)
+                existingDeviation
+                    ?.takeIf {
+                        it.state == RouteDeviationStates.OPEN &&
+                            it.questionId != answeredQuestionId &&
+                            isRouteDeviationOpen(it.deadlineAt, System.currentTimeMillis())
+                    }
+                    ?.let(onRouteDeviationCheck)
             }
             .addOnFailureListener { e -> Log.e(TAG, "Failed to read existing DataItems", e) }
     }
@@ -124,6 +146,12 @@ internal class WatchDataReceiver(
             DataLayerPaths.RISK_CHECK ->
                 if (fromListener) {
                     onRiskCheck(DataMapItem.fromDataItem(item).dataMap.toRiskCheck())
+                }
+            DataLayerPaths.ROUTE_DEVIATION_CHECK ->
+                if (fromListener) {
+                    onRouteDeviationCheck(
+                        DataMapItem.fromDataItem(item).dataMap.toRouteDeviationCheck(),
+                    )
                 }
             DataLayerPaths.SOS_CONFIRM -> {
                 val confirm = DataMapItem.fromDataItem(item).dataMap.toSosConfirm()

@@ -1,6 +1,8 @@
 package com.example.safepath_test1.wear.presentation
 
 import com.example.safepath_test1.wear.comm.RiskCheck
+import com.example.safepath_test1.wear.comm.RouteDeviationCheck
+import com.example.safepath_test1.wear.comm.RouteDeviationStates
 import com.example.safepath_test1.wear.comm.StatusUpdate
 import com.example.safepath_test1.wear.state.AlertStage
 import com.example.safepath_test1.wear.state.CHECK_IN_COUNTDOWN_MS
@@ -126,5 +128,32 @@ class WearAppStateTest {
         assertEquals(AlertStage.CheckIn, state.alert.stage)
         assertEquals(CHECK_IN_COUNTDOWN_MS, state.checkInRemainingMs)
         assertFalse(state.onRiskCheck(check, now = 102_000L))
+    }
+
+    @Test
+    fun onRouteDeviationCheck_opensOnceAndClosesTheSameQuestion() {
+        val state = WearAppState()
+        val open = RouteDeviationCheck("q-1", RouteDeviationStates.OPEN, deadlineAt = 115_000L)
+        state.onRouteDeviationCheck(open, now = 100_000L)
+        assertEquals("q-1", state.routeDeviation?.questionId)
+        assertEquals(15_000L, state.routeDeviationRemainingMs)
+
+        // 다른 질문의 닫힘은 무시하고, 같은 질문의 닫힘이면 닫는다.
+        state.onRouteDeviationCheck(open.copy(questionId = "q-2", state = "CLOSED"), 101_000L)
+        assertNotNull(state.routeDeviation)
+        state.onRouteDeviationCheck(open.copy(state = RouteDeviationStates.CLOSED), 102_000L)
+        assertNull(state.routeDeviation)
+
+        // 닫힌 질문이 다시 와도 또 띄우지 않는다.
+        state.onRouteDeviationCheck(open, now = 103_000L)
+        assertNull(state.routeDeviation)
+    }
+
+    @Test
+    fun onRouteDeviationCheck_ignoresPassedDeadlines() {
+        val state = WearAppState()
+        val late = RouteDeviationCheck("q-1", RouteDeviationStates.OPEN, deadlineAt = 100_000L)
+        state.onRouteDeviationCheck(late, now = 200_000L)
+        assertNull(state.routeDeviation)
     }
 }

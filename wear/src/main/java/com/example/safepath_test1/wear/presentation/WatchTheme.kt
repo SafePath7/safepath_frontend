@@ -44,6 +44,7 @@ internal object WatchColors {
     val Warning = Color(0xFFF2A93B) // 위험 의심 주황
     val Danger = Color(0xFFD23C3C) // SOS, 도움 요청
     val Disabled = Color(0xFF5E7A8C) // 막힌 SOS 버튼(폰 SOS 버튼의 비활성 회색과 맞춤)
+    val Outline = Color(0xFF5E7A8C) // 보조 버튼 테두리(경로 이탈 "원래 경로로 갈게요")
     val DangerBg = Color(0xFFB42F2F) // 위험상황 배경
     val SafeIconBg = Color(0xFF133B2C) // 안전 화면 방패 원
     val WarningIconBg = Color(0xFF3A2E14) // 확인 질문 경고 아이콘 바탕
