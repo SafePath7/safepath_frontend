@@ -43,6 +43,7 @@ internal object WatchColors {
     val Success = Color(0xFF2E9E6B) // 이동중 점, 초록 링, 괜찮아요 버튼
     val Warning = Color(0xFFF2A93B) // 위험 의심 주황
     val Danger = Color(0xFFD23C3C) // SOS, 도움 요청
+    val Disabled = Color(0xFF5E7A8C) // 막힌 SOS 버튼(폰 SOS 버튼의 비활성 회색과 맞춤)
     val DangerBg = Color(0xFFB42F2F) // 위험상황 배경
     val SafeIconBg = Color(0xFF133B2C) // 안전 화면 방패 원
     val WarningIconBg = Color(0xFF3A2E14) // 확인 질문 경고 아이콘 바탕
@@ -156,9 +157,14 @@ internal fun WatchClock(modifier: Modifier = Modifier) {
 /**
  * 워치 SOS 버튼. 명세: 높이 44, 반지름 22, #D23C3C, 16/800 흰색, 폭 92 (384 기준).
  * 비상 버튼이라 누르기 어려우면 안 되므로, 줄어든 크기가 너무 작아지지 않게 최소 크기를 둔다.
+ * 폰 SOS 버튼이 막히면([enabled]가 false) 폰과 같이 회색으로 바꾸고 눌러도 아무 일도 하지 않는다.
  */
 @Composable
-internal fun WatchSosButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WatchSosButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val s = rememberWatchScale()
     val height = s.sosHeight()
     Box(
@@ -166,8 +172,8 @@ internal fun WatchSosButton(onClick: () -> Unit, modifier: Modifier = Modifier) 
             modifier
                 .size(width = s.sosWidth(), height = height)
                 .clip(RoundedCornerShape(height / 2))
-                .background(WatchColors.Danger)
-                .clickable(onClick = onClick),
+                .background(if (enabled) WatchColors.Danger else WatchColors.Disabled)
+                .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(

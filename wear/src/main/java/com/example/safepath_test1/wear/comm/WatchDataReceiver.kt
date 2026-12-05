@@ -28,6 +28,7 @@ private const val TAG = "WatchDataReceiver"
  *   그 질문은 리스너 등록 전에 와 있어서 이미 있는 값으로만 읽히기 때문이다. 단, 워치가 이미 답한 질문
  *   (워치가 쓴 RISK_ANSWER의 eventId가 같음)은 넘기지 않는다. 오래된 질문을 거르는 것은 AlertState가 한다.
  * - SOS 확인 창은 리스너로 온 것을 쓰고, 이미 있는 값은 아직 열려 있는 최근 창(OPEN)일 때만 넘긴다.
+ *   그 밖의 이미 있는 값은 SOS 버튼을 막을지만 쓰도록 SYNC로 바꿔 넘긴다.
  *   앱이 꺼져 있을 때 폰이 연 창은 WatchSosConfirmListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
  */
 internal class WatchDataReceiver(
@@ -129,7 +130,11 @@ internal class WatchDataReceiver(
                 val stillOpen =
                     confirm.state == SosConfirmStates.OPEN &&
                         isSosConfirmFresh(confirm.updatedAt, System.currentTimeMillis())
-                if (fromListener || stillOpen) onSosConfirm(confirm)
+                if (fromListener || stillOpen) {
+                    onSosConfirm(confirm)
+                } else {
+                    onSosConfirm(confirm.copy(state = SosConfirmStates.SYNC))
+                }
             }
         }
     }

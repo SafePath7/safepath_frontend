@@ -179,6 +179,12 @@ object SosConfirmKeys {
 
     /** 폰이 상태를 보낸 시각(Long, Unix epoch 밀리초). 같은 상태를 다시 보내도 걸러지지 않게 매번 담는다. */
     const val UPDATED_AT = "updatedAt"
+
+    /**
+     * 폰의 SOS 버튼이 막혀 있는지(Boolean). 이번 귀가에서 위험이 확정되면 폰이 SOS를 막고, 워치도 SOS 버튼을 막는다.
+     * 경로 하나에 마지막 값만 남으므로 결과(STATE)와 섞이지 않게 매번 함께 담는다.
+     */
+    const val BLOCKED = "blocked"
 }
 
 /** [SosConfirmKeys.STATE]가 가질 수 있는 값. */
@@ -194,6 +200,9 @@ object SosConfirmStates {
 
     /** 서버 발송에 실패했다. */
     const val FAILED = "FAILED"
+
+    /** 확인 창 변화 없이 [SosConfirmKeys.BLOCKED](SOS 버튼을 막을지)만 알린다. */
+    const val SYNC = "SYNC"
 }
 
 /** [DataLayerPaths.SOS_ACK] DataMap 키. */

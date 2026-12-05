@@ -644,8 +644,8 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         }
         // 폰의 확인 창·발송 상태를 워치에 맞춘다(워치도 같은 확인 화면과 결과를 보여 준다).
         val sosConfirmShown = showSosConfirmation && !sosBlocked
-        LaunchedEffect(sosConfirmShown, sosPending, sentSos) {
-            WearSosConfirm.syncPhone(context, sosConfirmShown, sosPending, sentSos)
+        LaunchedEffect(sosConfirmShown, sosPending, sentSos, sosBlocked) {
+            WearSosConfirm.syncPhone(context, sosConfirmShown, sosPending, sentSos, sosBlocked)
         }
 
         val sosButton: @Composable () -> Unit = {

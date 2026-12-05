@@ -41,6 +41,10 @@ internal class WearAppState {
     var alert: AlertState by mutableStateOf(AlertState())
         private set
 
+    /** 폰의 SOS 버튼이 막혀 있는지. 이번 귀가에서 위험이 확정되면 워치 SOS 버튼도 같이 막는다. */
+    var sosBlocked: Boolean by mutableStateOf(false)
+        private set
+
     /** 확인 질문 화면이 보여 줄 남은 시간(ms). */
     var checkInRemainingMs: Long by mutableStateOf(CHECK_IN_COUNTDOWN_MS)
         private set
@@ -141,6 +145,7 @@ internal class WearAppState {
 
     /** 폰이 보낸 SOS 확인 창의 상태. 열림·닫힘·발송됨·실패를 워치 화면에 맞춘다. */
     fun onSosConfirm(confirm: SosConfirm, now: Long = System.currentTimeMillis()) {
+        sosBlocked = confirm.blocked
         alert =
             when (confirm.state) {
                 SosConfirmStates.OPEN -> alert.openSosConfirm(confirm.requestId)

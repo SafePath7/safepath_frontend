@@ -138,14 +138,16 @@ internal object WearMessenger {
     /**
      * 폰 SOS 확인 창의 상태([state]: SosConfirmStates의 값)를 워치에 보낸다. 워치는 같은 확인 화면을 띄우거나 닫고,
      * 발송 결과를 보여 준다. [requestId]로 워치의 확인 화면과 같은 창인지 맞춘다(WearSosConfirm).
+     * [blocked]는 폰 SOS 버튼이 막혀 있는지로, 워치도 SOS 버튼을 같이 막는다.
      * 같은 상태를 다시 보내도 걸러지지 않게 매번 updatedAt(현재 시각)을 담는다.
      */
-    fun sendSosConfirm(context: Context, requestId: Long, state: String) {
+    fun sendSosConfirm(context: Context, requestId: Long, state: String, blocked: Boolean) {
         val request =
             PutDataMapRequest.create(DataLayerPaths.SOS_CONFIRM)
                 .apply {
                     dataMap.putLong(SosConfirmKeys.REQUEST_ID, requestId)
                     dataMap.putString(SosConfirmKeys.STATE, state)
+                    dataMap.putBoolean(SosConfirmKeys.BLOCKED, blocked)
                     dataMap.putLong(SosConfirmKeys.UPDATED_AT, System.currentTimeMillis())
                 }
                 .asPutDataRequest()
@@ -153,7 +155,7 @@ internal object WearMessenger {
         Wearable.getDataClient(context)
             .putDataItem(request)
             .addOnSuccessListener {
-                Log.i(TAG, "SOS confirm synced requestId=$requestId state=$state")
+                Log.i(TAG, "SOS confirm synced requestId=$requestId state=$state blocked=$blocked")
             }
             .addOnFailureListener { e -> Log.e(TAG, "SOS confirm failed state=$state", e) }
     }

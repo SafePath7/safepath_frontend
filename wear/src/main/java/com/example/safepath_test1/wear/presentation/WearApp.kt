@@ -39,7 +39,8 @@ fun WearApp() {
 
     // SOS 버튼: 폰 SOS와 같이 확인을 거친다. 워치에 확인 화면을 띄우고 폰에도 같은 확인 창을 열어 달라고 한다.
     // 서버 발송은 폰만 한다. 확인 창 ID는 여기서 정한 시각이고, 폰은 그 값을 그대로 돌려준다.
-    val requestSos: () -> Unit = {
+    val requestSos: () -> Unit = requestSos@{
+        if (state.sosBlocked) return@requestSos
         val requestId = System.currentTimeMillis()
         state.openSosConfirm(requestId)
         WatchSosSender.sendRequest(context, SosRequestActions.OPEN, requestId)
@@ -128,6 +129,7 @@ fun WearApp() {
                         mapBackground = state.mapBackground,
                         // 폰 SOS와 같이 확인 화면을 거친다(팀 결정으로 "바로 위험상황" 명세를 바꿨다).
                         onSos = requestSos,
+                        sosEnabled = !state.sosBlocked,
                         // 테스트용. 폰의 실제 위험 확인 질문(RISK_CHECK)은 DataLayerEffect로 들어온다.
                         onShieldLongPress = { state.startCheckIn(System.currentTimeMillis()) },
                     )
