@@ -87,6 +87,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val backendRepository = remember(context) { com.example.safepath_test1.api.BackendRepository(context) }
     var sentSos by rememberSaveable { mutableStateOf(false) }
     var sosPending by remember { mutableStateOf(false) }
+    var sosResultMessage by rememberSaveable { mutableStateOf("") }
     val watchAlertAt by WatchAlertState.requestedAt.collectAsState()
     var hiddenAlertAt by remember { mutableStateOf<Long?>(null) }
     var releasePending by remember { mutableStateOf(false) }
@@ -103,8 +104,23 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     var locationUpdatedAt by remember { mutableStateOf<Long?>(null) }
     val uid = FirebaseAuth.getInstance().currentUser?.uid
     val sessions = remember(context) { context.getSharedPreferences("backend_sessions", android.content.Context.MODE_PRIVATE) }
+    var selectedGuardianNames by remember(uid) { mutableStateOf<List<String>>(emptyList()) }
     var sessionId by remember(uid) { mutableStateOf(uid?.let { sessions.getString(it, null) }) }
     var sessionRoute by remember(uid) { mutableStateOf<com.example.safepath_test1.api.SelectedRouteBody?>(null) }
+    LaunchedEffect(uid, sessionId) {
+        val activeUid = uid
+        val activeSession = sessionId
+        val storedSession = activeUid?.let { sessions.getString("$it.guardians_session", null) }
+        val storedNames = activeUid?.let { sessions.getString("$it.guardian_names", null) }
+        selectedGuardianNames = if (activeSession != null && storedSession == activeSession && storedNames != null) {
+            runCatching {
+                val names = org.json.JSONArray(storedNames)
+                (0 until names.length()).map { names.getString(it) }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
     val question by deviationQuestion.collectAsState()
     question?.takeIf { it.uid == uid && it.session == sessionId }?.let { notice ->
         var sending by remember(notice) { mutableStateOf(false) }
@@ -312,7 +328,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     sessions.getString("$uid.channel", null)?.let { channel ->
                         com.example.safepath_test1.session.LocationQueue(context).use { it.clear(uid, channel) }
                     }
-                    sessions.edit().remove(uid).remove("$uid.channel").remove("$uid.phone_voice").apply()
+                    sessions.edit().remove(uid).remove("$uid.channel").remove("$uid.phone_voice").remove("$uid.guardians_session").remove("$uid.guardian_names").apply()
                     context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                     clearJourneyGuidance()
                     android.widget.Toast.makeText(context, "서버에 활성 귀가 세션이 없어 복구할 수 없습니다.", android.widget.Toast.LENGTH_LONG).show()
@@ -407,7 +423,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 val session = backendRepository.startSession(selected.map { it.guardianId }, serverRoute)
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = session.channelId
-                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).putBoolean("$user.phone_voice", phoneVoiceEnabled).commit()) {
+                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).putBoolean("$user.phone_voice", phoneVoiceEnabled)
+                                    .putString("$user.guardians_session", session.id)
+                                    .putString("$user.guardian_names", org.json.JSONArray(selected.map { it.guardianName }).toString())
+                                    .commit()) {
                                     runCatching { backendRepository.endSession(session.id) }
                                     error("세션을 기기에 저장하지 못했습니다.")
                                 }
@@ -440,7 +459,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 try { backendRepository.endSession(id) } catch (e: retrofit2.HttpException) { if (e.code() != 404) throw e }
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = sessions.getString("$user.channel", null)
-                                sessions.edit().remove(user).remove("$user.channel").remove("$user.phone_voice").apply()
+                                sessions.edit().remove(user).remove("$user.channel").remove("$user.phone_voice").remove("$user.guardians_session").remove("$user.guardian_names").apply()
                                 clearJourneyGuidance()
                                 selectedTab = SafePathTab.Home.name
                                 context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
@@ -487,10 +506,15 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 try {
                     val result = backendRepository.sos()
                     sentSos = result.successCount > 0
+                    sosResultMessage = if (selectedGuardianNames.isNotEmpty()) {
+                        "${selectedGuardianNames.joinToString(", ")}에게 SOS 발송을 요청했습니다."
+                    } else {
+                        "SOS 발송을 요청했습니다."
+                    }
                     val message = when {
                         result.successCount == 0 && result.failureCount == 0 -> "알림을 받을 수 있는 보호자가 없습니다."
                         result.successCount == 0 -> "SOS 알림 발송에 실패했습니다. 다른 방법으로 도움을 요청해 주세요."
-                        else -> "SOS 알림 서버 발송 성공 ${result.successCount}건, 실패 ${result.failureCount}건"
+                        else -> sosResultMessage
                     }
                     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                     showSosConfirmation = false
@@ -543,7 +567,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
 
         if (sentSos) {
             AlertDialog(onDismissRequest = {}, title = { Text("SOS 발송됨") },
-                text = { Text((currentLocation?.let { "내 위치 ${it.latitude}, ${it.longitude}" } ?: "현재 위치 확인 중") + "\n이미 보낸 보호자 알림은 취소할 수 없습니다.") },
+                text = { Text(sosResultMessage) },
                 confirmButton = { TextButton(onClick = { sentSos = false }) { Text("확인 및 화면 해제") } })
         }
         if (showSosConfirmation && !sosBlocked) {
@@ -551,7 +575,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 onDismissRequest = { if (!sosPending) showSosConfirmation = false },
                 title = { Text("보호자에게 SOS를 보낼까요?") },
                 text = {
-                    Text("이번 귀가에 선택한 보호자에게 SOS 알림을 보냅니다. 자동 신고는 되지 않습니다.")
+                    Text("수락된 보호자에게 SOS 알림을 보냅니다. 이번 귀가에서 선택하지 않은 보호자에게도 전달될 수 있습니다.")
                 },
                 confirmButton = {
                     Button(
