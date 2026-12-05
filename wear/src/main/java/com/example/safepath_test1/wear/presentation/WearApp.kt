@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material.MaterialTheme
 import com.example.safepath_test1.wear.comm.RiskAnswers
+import com.example.safepath_test1.wear.comm.SosRequestActions
 import com.example.safepath_test1.wear.sensors.WatchRiskAnswerSender
 import com.example.safepath_test1.wear.sensors.WatchSosSender
 import com.example.safepath_test1.wear.state.AlertStage
@@ -25,7 +26,7 @@ fun WearApp() {
     val context = LocalContext.current
     val state = rememberWearAppState()
 
-    // 보호자 연동 전이라 SOS 버튼과 같은 경로(워치 → 폰 알림)로 보낸다.
+    // 위험 확인 질문의 도움 요청·시간 초과. 보호자 알림은 위험 이벤트 확정으로 백엔드가 보내고, 폰에는 위험상황만 알린다.
     // 화면의 요청 시각과 보내는 SOS의 시각을 같은 값으로 맞춰야 폰의 답장(SOS_ACK)을 이 위험상황과 짝지을 수 있다.
     val requestHelp: () -> Unit = {
         val now = System.currentTimeMillis()
@@ -34,6 +35,14 @@ fun WearApp() {
         WatchSosSender.checkPhoneConnected(context) { connected ->
             if (!connected) state.markSosNotConnected(now)
         }
+    }
+
+    // SOS 버튼: 폰 SOS와 같이 확인을 거친다. 워치에 확인 화면을 띄우고 폰에도 같은 확인 창을 열어 달라고 한다.
+    // 서버 발송은 폰만 한다. 확인 창 ID는 여기서 정한 시각이고, 폰은 그 값을 그대로 돌려준다.
+    val requestSos: () -> Unit = {
+        val requestId = System.currentTimeMillis()
+        state.openSosConfirm(requestId)
+        WatchSosSender.sendRequest(context, SosRequestActions.OPEN, requestId)
     }
 
     // 폰의 위험 확인 질문으로 띄운 확인 질문이면 답을 폰에 보낸다. 테스트로 띄운 질문은 AlertState가 응답을 만들지 않는다.
@@ -49,11 +58,17 @@ fun WearApp() {
     VoiceCaptureEffect(context, active = state.isNavigating)
     DataLayerEffect(context, state)
     StaleStatusEffect(state)
-    // 확인 질문이 뜨면 진동하고 화면을 켜 둔다(폰의 질문과 테스트 질문 모두).
+    // 확인 질문이나 SOS 확인이 뜨면 진동하고 화면을 켜 둔다(폰에서 연 SOS 확인 창을 놓치지 않게).
     CheckInAlertEffect(
         context,
-        active = state.alert.stage == AlertStage.CheckIn,
-        startedAt = state.alert.checkInStartedAt,
+        active =
+            state.alert.stage == AlertStage.CheckIn || state.alert.stage == AlertStage.SosConfirm,
+        startedAt =
+            if (state.alert.stage == AlertStage.SosConfirm) {
+                state.alert.sosRequestId
+            } else {
+                state.alert.checkInStartedAt
+            },
     )
     AlertEffects(
         state,
@@ -79,6 +94,27 @@ fun WearApp() {
                             requestHelp()
                         },
                     )
+                AlertStage.SosConfirm ->
+                    SosConfirmScreen(
+                        failed = state.alert.sosFailed,
+                        onCancel = {
+                            val requestId = state.alert.sosRequestId
+                            WatchSosSender.sendRequest(context, SosRequestActions.CANCEL, requestId)
+                            state.closeSosConfirm(requestId)
+                        },
+                        onSend = {
+                            val now = System.currentTimeMillis()
+                            WatchSosSender.sendRequest(
+                                context,
+                                SosRequestActions.SEND,
+                                state.alert.sosRequestId,
+                            )
+                            state.sendSos(now)
+                            WatchSosSender.checkPhoneConnected(context) { connected ->
+                                if (!connected) state.markSosNotConnected(now)
+                            }
+                        },
+                    )
                 AlertStage.Alerted ->
                     GuardianAlertedScreen(
                         requestedAt = state.alert.helpRequestedAt,
@@ -90,8 +126,8 @@ fun WearApp() {
                         status = state.status,
                         routeMap = state.routeMap,
                         mapBackground = state.mapBackground,
-                        // 명세: SOS는 어느 상태에서든 바로 위험상황으로 보낸다.
-                        onSos = requestHelp,
+                        // 폰 SOS와 같이 확인 화면을 거친다(팀 결정으로 "바로 위험상황" 명세를 바꿨다).
+                        onSos = requestSos,
                         // 테스트용. 폰의 실제 위험 확인 질문(RISK_CHECK)은 DataLayerEffect로 들어온다.
                         onShieldLongPress = { state.startCheckIn(System.currentTimeMillis()) },
                     )

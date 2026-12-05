@@ -206,4 +206,55 @@ class AlertFlowTest {
         // 답한 뒤(위험상황)에는 다시 답하지 않는다.
         assertNull(fromPhone.requestHelp(110_000L).riskAnswer("HELP", 111_000L))
     }
+
+    @Test
+    fun openSosConfirm_opensOnceFromNormalStage() {
+        val open = AlertState().openSosConfirm(requestId = 1_000L)
+        assertEquals(AlertStage.SosConfirm, open.stage)
+        assertEquals(1_000L, open.sosRequestId)
+        // 폰이 같은 확인 창을 다시 알려도(OPEN 메아리) 그대로다.
+        assertEquals(open, open.openSosConfirm(1_000L))
+        // 닫힌 뒤 같은 확인 창이 다시 와도 또 띄우지 않는다.
+        assertEquals(AlertStage.None, open.closeSosConfirm(1_000L).openSosConfirm(1_000L).stage)
+        // 확인 질문 중에는 SOS 확인을 띄우지 않는다.
+        assertEquals(AlertStage.CheckIn, AlertState().startCheckIn(0L).openSosConfirm(2_000L).stage)
+    }
+
+    @Test
+    fun closeSosConfirm_ignoresAnotherRequest() {
+        val open = AlertState().openSosConfirm(1_000L)
+        assertEquals(AlertStage.SosConfirm, open.closeSosConfirm(2_000L).stage)
+        assertEquals(AlertStage.None, open.closeSosConfirm(1_000L).stage)
+    }
+
+    @Test
+    fun sosResult_sentShowsDelivered() {
+        val sending = AlertState().openSosConfirm(1_000L).sendSos(now = 5_000L)
+        assertEquals(AlertStage.Alerted, sending.stage)
+        assertEquals(SosDelivery.Sending, sending.delivery)
+        val sent = sending.sosResult(1_000L, sent = true, now = 6_000L)
+        assertEquals(SosDelivery.Delivered, sent.delivery)
+        assertEquals(5_000L, sent.helpRequestedAt)
+        // 폰에서 보낸 경우: 확인 화면에서 바로 전달됨으로 간다.
+        val fromPhone = AlertState().openSosConfirm(1_000L).sosResult(1_000L, true, 7_000L)
+        assertEquals(AlertStage.Alerted, fromPhone.stage)
+        assertEquals(7_000L, fromPhone.helpRequestedAt)
+    }
+
+    @Test
+    fun sosResult_failedReturnsToConfirmAndIgnoresOtherRequests() {
+        val sending = AlertState().openSosConfirm(1_000L).sendSos(5_000L)
+        val failed = sending.sosResult(1_000L, sent = false, now = 6_000L)
+        assertEquals(AlertStage.SosConfirm, failed.stage)
+        assertTrue(failed.sosFailed)
+        assertFalse(failed.sendSos(7_000L).sosFailed)
+        assertEquals(sending, sending.sosResult(2_000L, sent = true, now = 6_000L))
+    }
+
+    @Test
+    fun isSosConfirmFresh_rejectsMissingOrOldValues() {
+        assertTrue(isSosConfirmFresh(100_000L, 100_000L + SOS_CONFIRM_MAX_AGE_MS))
+        assertFalse(isSosConfirmFresh(100_000L, 100_001L + SOS_CONFIRM_MAX_AGE_MS))
+        assertFalse(isSosConfirmFresh(updatedAt = 0L, now = 100_000L))
+    }
 }

@@ -249,10 +249,70 @@ internal fun CheckInScreen(
 }
 
 /**
- * W-02 위험상황. 도움 요청 버튼, SOS, 확인 질문 시간 초과 중 하나로 표시된다.
+ * SOS 확인. 폰의 "보호자에게 SOS를 보낼까요?" 창과 같은 질문을 워치 크기로 보여 준다(설명 문장은 뺐다).
+ * 워치 SOS 버튼을 누르거나 폰에서 SOS 확인 창이 열리면 뜨고, 어느 쪽에서 눌러도 서버 발송은 폰이 한 번만 한다.
+ * 폰의 발송이 실패해 다시 물을 때는 [failed]로 "보내지 못했어요"를 함께 보여 준다.
+ */
+@Composable
+internal fun SosConfirmScreen(
+    failed: Boolean,
+    onCancel: () -> Unit,
+    onSend: () -> Unit,
+) {
+    val s = rememberWatchScale()
+    WatchScreenScaffold(
+        ringProgress = 1f,
+        ringColor = WatchColors.Danger,
+        background = WatchColors.Bg,
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter).offset(y = s.dp(56)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier =
+                    Modifier.size(s.dp(56))
+                        .clip(RoundedCornerShape(s.dp(16)))
+                        .background(WatchColors.Danger.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                WarningIcon(WatchColors.Danger, Modifier.size(s.dp(30)))
+            }
+            Spacer(Modifier.height(s.dp(6)))
+            Text(
+                text = "보호자에게\nSOS를 보낼까요?",
+                color = Color.White,
+                fontSize = s.sp(22),
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
+            if (failed) {
+                Text(
+                    text = "보내지 못했어요. 다시 시도해 주세요",
+                    color = WatchColors.Warning,
+                    fontSize = s.sp(13),
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.align(Alignment.TopCenter).offset(y = s.dp(240)),
+            horizontalArrangement = Arrangement.spacedBy(s.dp(10)),
+        ) {
+            ActionPill("취소", WatchColors.Surface, onCancel)
+            ActionPill("SOS 전송", WatchColors.Danger, onSend)
+        }
+    }
+}
+
+/**
+ * W-02 위험상황. 도움 요청 버튼, SOS 전송, 확인 질문 시간 초과 중 하나로 표시된다.
  *
- * 지금은 폰 알림까지만 전달되므로(WatchSosSender) 문구도 그 범위로 적었다. [delivery]에 따라 문구가 바뀐다:
- * 보내는 중(폰 답장 대기), 전달됨(폰이 받았다고 답장), 연결 안 됨(보낼 때 연결된 폰이 없었음, 연결되면 자동으로 넘어감).
+ * SOS 전송은 폰이 서버로 보낸 결과를, 도움 요청·시간 초과는 폰의 답장(SOS_ACK)을 보고 [delivery]를 바꾼다:
+ * 보내는 중(폰 응답 대기), 전달됨(폰이 보냈거나 받았다고 응답), 연결 안 됨(보낼 때 연결된 폰이 없었음, 연결되면 자동으로 넘어감).
  * 명세대로 해제는 휴대폰에서 하고,
  * 폰이 보낸 해제 신호를 워치가 받으면 이 화면이 닫힌다(WearApp). 폰 쪽 해제 기능이 생기기 전까지는
  * "휴대폰에서 해제" 버튼을 길게 누르면 [onTestRelease]로 해제를 흉내 낼 수 있다(테스트용, 폰 연동 후 제거).

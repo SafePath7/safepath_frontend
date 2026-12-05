@@ -2,6 +2,7 @@ package com.example.safepath_test1.wear.comm
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -21,6 +22,8 @@ class DataLayerContractTest {
         assertEquals("/safepath/sos_ack", DataLayerPaths.SOS_ACK)
         assertEquals("/safepath/risk_check", DataLayerPaths.RISK_CHECK)
         assertEquals("/safepath/risk_answer", DataLayerPaths.RISK_ANSWER)
+        assertEquals("/safepath/sos_request", DataLayerPaths.SOS_REQUEST)
+        assertEquals("/safepath/confirm_sos", DataLayerPaths.SOS_CONFIRM)
     }
 
     @Test
@@ -37,6 +40,8 @@ class DataLayerContractTest {
                 DataLayerPaths.SOS_ACK,
                 DataLayerPaths.RISK_CHECK,
                 DataLayerPaths.RISK_ANSWER,
+                DataLayerPaths.SOS_REQUEST,
+                DataLayerPaths.SOS_CONFIRM,
             )
         assertEquals(all.size, all.toSet().size)
     }
@@ -46,6 +51,13 @@ class DataLayerContractTest {
         // 폰 매니페스트의 WearSosRelayService pathPrefix가 "/safepath/sos"라서, 그 접두어로 시작하면 SOS로 잘못 받는다.
         assertFalse(DataLayerPaths.RISK_CHECK.startsWith(DataLayerPaths.SOS))
         assertFalse(DataLayerPaths.RISK_ANSWER.startsWith(DataLayerPaths.SOS))
+        assertFalse(DataLayerPaths.SOS_CONFIRM.startsWith(DataLayerPaths.SOS))
+    }
+
+    @Test
+    fun sosRequest_caughtBySosPrefix() {
+        // 워치의 SOS 확인 요청은 폰의 WearSosRelayService가 받아야 한다.
+        assertTrue(DataLayerPaths.SOS_REQUEST.startsWith(DataLayerPaths.SOS))
     }
 
     @Test

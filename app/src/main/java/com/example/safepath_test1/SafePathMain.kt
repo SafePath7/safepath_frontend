@@ -67,6 +67,8 @@ import com.example.safepath_test1.ui.profile.ProfileScreen
 import com.example.safepath_test1.ui.theme.AppBackground
 import com.example.safepath_test1.ui.theme.SafePathTheme
 import com.example.safepath_test1.wear.WatchAlertState
+import com.example.safepath_test1.wear.WearSosConfirm
+import com.example.safepath_test1.wear.comm.SosRequestActions
 import com.example.safepath_test1.wear.WearMessenger
 import com.example.safepath_test1.wear.authenticateRelease
 import com.example.safepath_test1.wear.cancelSosNotification
@@ -620,6 +622,32 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             }
         }
 
+        // 워치의 SOS 확인 요청을 폰 SOS와 같은 확인 창·sendSos()로 잇는다. 서버 발송은 폰의 sendSos()만 한다.
+        val watchSosRequest by WearSosConfirm.request.collectAsState()
+        LaunchedEffect(watchSosRequest) {
+            val request = watchSosRequest ?: return@LaunchedEffect
+            if (!WearSosConfirm.consume(request)) return@LaunchedEffect
+            when (request.action) {
+                SosRequestActions.OPEN, SosRequestActions.SEND -> {
+                    WearSosConfirm.adopt(request.requestId)
+                    when {
+                        sosBlocked -> WearSosConfirm.reportAlreadySent(context, request.requestId)
+                        request.action == SosRequestActions.OPEN -> showSosConfirmation = true
+                        else -> sendSos()
+                    }
+                }
+                SosRequestActions.CANCEL -> {
+                    val current = WearSosConfirm.isCurrent(request.requestId)
+                    if (!sosPending && current) showSosConfirmation = false
+                }
+            }
+        }
+        // 폰의 확인 창·발송 상태를 워치에 맞춘다(워치도 같은 확인 화면과 결과를 보여 준다).
+        val sosConfirmShown = showSosConfirmation && !sosBlocked
+        LaunchedEffect(sosConfirmShown, sosPending, sentSos) {
+            WearSosConfirm.syncPhone(context, sosConfirmShown, sosPending, sentSos)
+        }
+
         val sosButton: @Composable () -> Unit = {
             val openSos = {
                 if (context.getSharedPreferences("safe_path_settings", android.content.Context.MODE_PRIVATE).getBoolean("sos_enabled", true)) {
@@ -689,13 +717,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             )
         }
 
-        // 워치에서 SOS가 눌렸을 때: 본인 확인을 거쳐 해제하면 워치가 길안내 화면으로 돌아간다.
+        // 워치 위험 확인 질문에서 도움을 요청했을 때(보호자 알림은 위험 확정으로 백엔드가 보낸다).
+        // 폰 SOS 완료 창과 같은 모양으로 보여 주고, 본인 확인을 거쳐 해제하면 워치가 길안내 화면으로 돌아간다.
         val alertAt = watchAlertAt
         if (alertAt != null && hiddenAlertAt != alertAt) {
             AlertDialog(
                 onDismissRequest = { if (!releasePending) hiddenAlertAt = alertAt },
-                title = { Text("워치에서 SOS가 눌렸어요") },
-                text = { Text("해제하면 워치가 길안내 화면으로 돌아갑니다.") },
+                title = { Text("SOS 요청 완료") },
+                text = { Text("워치에서 도움을 요청해 보호자에게 알렸습니다. 상황이 끝났으면 본인 확인 후 해제해 주세요.") },
                 confirmButton = {
                     Button(
                         enabled = !releasePending,
@@ -724,11 +753,8 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                             }
                         },
                     ) {
-                        Text("해제")
+                        Text("확인 및 화면 해제")
                     }
-                },
-                dismissButton = {
-                    TextButton(enabled = !releasePending && !sosBlocked, onClick = { hiddenAlertAt = alertAt; showSosConfirmation = true }) { Text("보호자에게 SOS 보내기") }
                 },
             )
         }

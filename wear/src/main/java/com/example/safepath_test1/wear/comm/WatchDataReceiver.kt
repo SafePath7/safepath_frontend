@@ -2,6 +2,7 @@ package com.example.safepath_test1.wear.comm
 
 import android.content.Context
 import android.util.Log
+import com.example.safepath_test1.wear.state.isSosConfirmFresh
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataItem
@@ -26,6 +27,8 @@ private const val TAG = "WatchDataReceiver"
  * - 위험 확인 질문은 이미 있는 값도 넘긴다. 앱이 꺼져 있을 때 온 질문은 WatchRiskCheckListenerService가 앱을 열고,
  *   그 질문은 리스너 등록 전에 와 있어서 이미 있는 값으로만 읽히기 때문이다. 단, 워치가 이미 답한 질문
  *   (워치가 쓴 RISK_ANSWER의 eventId가 같음)은 넘기지 않는다. 오래된 질문을 거르는 것은 AlertState가 한다.
+ * - SOS 확인 창은 리스너로 온 것을 쓰고, 이미 있는 값은 아직 열려 있는 최근 창(OPEN)일 때만 넘긴다.
+ *   앱이 꺼져 있을 때 폰이 연 창은 WatchSosConfirmListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
  */
 internal class WatchDataReceiver(
     private val context: Context,
@@ -35,6 +38,7 @@ internal class WatchDataReceiver(
     private val onRelease: (updatedAt: Long) -> Unit,
     private val onSosAck: (triggeredAt: Long) -> Unit,
     private val onRiskCheck: (RiskCheck) -> Unit,
+    private val onSosConfirm: (SosConfirm) -> Unit,
 ) {
     private val dataClient = Wearable.getDataClient(context)
 
@@ -120,6 +124,13 @@ internal class WatchDataReceiver(
                 if (fromListener) {
                     onRiskCheck(DataMapItem.fromDataItem(item).dataMap.toRiskCheck())
                 }
+            DataLayerPaths.SOS_CONFIRM -> {
+                val confirm = DataMapItem.fromDataItem(item).dataMap.toSosConfirm()
+                val stillOpen =
+                    confirm.state == SosConfirmStates.OPEN &&
+                        isSosConfirmFresh(confirm.updatedAt, System.currentTimeMillis())
+                if (fromListener || stillOpen) onSosConfirm(confirm)
+            }
         }
     }
 

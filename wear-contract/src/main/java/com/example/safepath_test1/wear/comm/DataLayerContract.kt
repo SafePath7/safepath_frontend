@@ -29,7 +29,11 @@ object DataLayerPaths {
     /** 워치 → 폰: 음성 조각. */
     const val VOICE = "/safepath/voice"
 
-    /** 워치 → 폰: SOS. */
+    /**
+     * 워치 → 폰: 위험 확인 질문의 도움 요청·시간 초과로 워치가 위험상황 화면에 들어갔다는 신호.
+     * 보호자 알림은 위험 이벤트 확정(CONFIRMED)으로 백엔드가 보내므로, 폰은 서버 SOS를 따로 보내지 않는다.
+     * 워치의 SOS 버튼은 이 경로가 아니라 [SOS_REQUEST]로 폰의 SOS 확인 창을 연다.
+     */
     const val SOS = "/safepath/sos"
 
     /** 폰 → 워치: SOS를 받았다는 답장. 워치는 이 답장이 와야 "전달됨"으로 보여 준다. */
@@ -43,6 +47,18 @@ object DataLayerPaths {
 
     /** 워치 → 폰: 위험 확인 질문에 대한 답. */
     const val RISK_ANSWER = "/safepath/risk_answer"
+
+    /**
+     * 워치 → 폰: SOS 확인 요청(열기·전송·취소). 폰은 자기 SOS 확인 창과 같은 흐름으로 처리하고, 서버에는 폰만 보낸다.
+     * 폰 매니페스트의 SOS pathPrefix("/safepath/sos")에 걸려 WearSosRelayService가 받는다.
+     */
+    const val SOS_REQUEST = "/safepath/sos_request"
+
+    /**
+     * 폰 → 워치: 폰 SOS 확인 창의 상태(열림·닫힘·발송됨·실패). 워치는 같은 확인 화면을 띄우거나 닫고 결과를 보여 준다.
+     * [RISK_CHECK]처럼 "/safepath/sos"로 시작하지 않게 지었다. 폰의 SOS 서비스가 자기가 쓴 값으로 깨지 않게 하기 위해서다.
+     */
+    const val SOS_CONFIRM = "/safepath/confirm_sos"
 }
 
 /** [DataLayerPaths.STATUS] DataMap 키와 값. */
@@ -127,6 +143,57 @@ object VoiceKeys {
 /** [DataLayerPaths.SOS] DataMap 키. */
 object SosKeys {
     const val TRIGGERED_AT = "triggeredAt"
+}
+
+/** [DataLayerPaths.SOS_REQUEST] DataMap 키. */
+object SosRequestKeys {
+    /** 확인 창을 구분하는 값(Long, 확인 창을 연 기기의 시각 ms). 전송·취소는 열 때 받은 값을 그대로 담는다. */
+    const val REQUEST_ID = "requestId"
+
+    /** 요청([SosRequestActions]의 값 중 하나, String). */
+    const val ACTION = "action"
+
+    /** 워치가 요청한 시각(Long, Unix epoch 밀리초). 같은 요청을 다시 보내도 걸러지지 않게 매번 담는다. */
+    const val REQUESTED_AT = "requestedAt"
+}
+
+/** [SosRequestKeys.ACTION]이 가질 수 있는 값. */
+object SosRequestActions {
+    /** 워치의 SOS 버튼을 눌렀다. 폰은 SOS 확인 창을 연다. */
+    const val OPEN = "OPEN"
+
+    /** 워치에서 "SOS 전송"을 눌렀다. 폰이 서버로 보낸다. */
+    const val SEND = "SEND"
+
+    /** 워치에서 "취소"를 눌렀다. 폰은 확인 창을 닫는다. */
+    const val CANCEL = "CANCEL"
+}
+
+/** [DataLayerPaths.SOS_CONFIRM] DataMap 키. */
+object SosConfirmKeys {
+    /** 확인 창을 구분하는 값(Long). 워치가 열었으면 워치가 보낸 [SosRequestKeys.REQUEST_ID]를 그대로 돌려준다. */
+    const val REQUEST_ID = "requestId"
+
+    /** 상태([SosConfirmStates]의 값 중 하나, String). */
+    const val STATE = "state"
+
+    /** 폰이 상태를 보낸 시각(Long, Unix epoch 밀리초). 같은 상태를 다시 보내도 걸러지지 않게 매번 담는다. */
+    const val UPDATED_AT = "updatedAt"
+}
+
+/** [SosConfirmKeys.STATE]가 가질 수 있는 값. */
+object SosConfirmStates {
+    /** 폰에 SOS 확인 창이 열렸다. */
+    const val OPEN = "OPEN"
+
+    /** 보내지 않고 닫혔다(취소). */
+    const val CLOSED = "CLOSED"
+
+    /** 서버 발송에 성공했다. */
+    const val SENT = "SENT"
+
+    /** 서버 발송에 실패했다. */
+    const val FAILED = "FAILED"
 }
 
 /** [DataLayerPaths.SOS_ACK] DataMap 키. */

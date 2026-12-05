@@ -72,7 +72,7 @@ internal fun VoiceCaptureEffect(context: Context, active: Boolean) {
 }
 
 /**
- * 폰이 보내는 값(상태, 지도 이미지, 해제 신호, SOS 답장, 위험 확인 질문)을 받아 [state]에 반영한다.
+ * 폰이 보내는 값(상태, 지도 이미지, 해제 신호, SOS 답장, 위험 확인 질문, SOS 확인 창)을 받아 [state]에 반영한다.
  * 받는 방법과 순서 규칙은 WatchDataReceiver에 있다.
  */
 @Composable
@@ -90,6 +90,14 @@ internal fun DataLayerEffect(context: Context, state: WearAppState) {
                 onMapImage = state::onMapImage,
                 onRelease = state::onRelease,
                 onSosAck = state::onSosAck,
+                onSosConfirm = { confirm ->
+                    state.onSosConfirm(confirm)
+                    Log.i(
+                        TAG,
+                        "SOS confirm requestId=${confirm.requestId} state=${confirm.state} " +
+                            "stage=${state.alert.stage}",
+                    )
+                },
                 onRiskCheck = { check ->
                     val shown = state.onRiskCheck(check)
                     Log.i(
