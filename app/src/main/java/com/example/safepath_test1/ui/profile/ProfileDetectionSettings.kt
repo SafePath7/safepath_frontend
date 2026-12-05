@@ -38,6 +38,12 @@ import kotlinx.coroutines.tasks.await
 
 @Composable
 internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettingsClick: () -> Unit) {
+    val context = LocalContext.current
+    val uid = FirebaseAuth.getInstance().currentUser?.uid
+    val watchSettings = remember(context, uid) {
+        uid?.let { com.example.safepath_test1.session.WatchDetectionSettings(context, it) }
+    }
+    var watchDetection by remember(watchSettings) { mutableStateOf(watchSettings?.enabled == true) }
     var showJourneySettings by rememberSaveable { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -53,6 +59,19 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
         confirmButton = { TextButton(onClick = { showJourneySettings = false }) { Text("완료") } },
         text = {
             Column {
+                if (watchSettings != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("워치 위험 감지")
+                            Text("귀가 중 워치 음성과 움직임을 AI 서버에서 분석해요.", color = TextMuted)
+                        }
+                        Switch(checked = watchDetection, onCheckedChange = {
+                            watchSettings.enabled = it
+                            watchDetection = it
+                        })
+                    }
+                    HorizontalDivider(color = AppBorder)
+                }
                 ProfileSetting("즐겨찾는 장소", "홈에서 관리")
                 HorizontalDivider(Modifier.padding(start = 16.dp), color = AppBorder)
                 ProfileSetting(

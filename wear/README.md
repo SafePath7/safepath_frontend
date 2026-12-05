@@ -58,6 +58,19 @@ AI 분석 요청에는 `aiMotionJson`으로 만든 motion 필드를 넣는다(AI
 
 가속도는 중력을 포함한 m/s², 자이로는 rad/s다. 워치가 연결되지 않았을 때는 폰 센서로 같은 형식에 `"source": "phone"`을 쓴다(예정).
 
+### AI 위험 분석 업로드
+
+귀가 세션 중이면 폰이 워치 음성 3초 창마다(약 1초 간격) AI 서버 `POST /api/ai/analyze`로 보낸다(`WearAiUploader`).
+같은 구간의 움직임(`motion`)과 폰의 마지막 위치를 함께 보내고, Firebase ID 토큰을 백엔드 호출과 똑같이 붙인다.
+응답의 `event_id`가 새로 오면 워치에 확인 질문(`RISK_CHECK`)을 보낸다(`RiskEventTracker`).
+AI 서버는 같은 위험을 30초 안에서 같은 `event_id`로 묶으므로, 이벤트가 바뀔 때만 묻는다.
+워치 답은 `WearRiskRelayService`가 백엔드 위험 이벤트에 반영한다.
+
+- AI 서버 주소는 `local.properties`의 `SAFEPATH_AI_BASE_URL`이다. 기본 주소만 적고(예: `https://safepath.site`)
+  `/api/ai/analyze` 경로는 앱이 붙인다.
+- 분석이 밀리면 기다리는 창은 가장 최근 것 하나만 남긴다. 실패해도 다음 창을 계속 보낸다.
+- 음성은 워치에서만 오므로 워치가 연결되지 않으면 분석하지 않는다.
+
 "보냈다" 로그는 워치나 폰의 Data Layer에 넣었다는 뜻이지 상대에게 도착했다는 뜻이 아니다.
 
 ## 위험상황 흐름

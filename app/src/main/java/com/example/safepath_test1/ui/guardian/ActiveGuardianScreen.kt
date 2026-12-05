@@ -35,7 +35,17 @@ import com.example.safepath_test1.ui.map.SafePathKakaoMapView
 import com.example.safepath_test1.ui.map.JourneyRouteColor
 import com.example.safepath_test1.ui.map.JourneyHistoryColor
 
-private data class ActiveGuardianSession(val id: String, val name: String, val startedAt: String, val canViewStatus: Boolean, val status: String? = null)
+private data class ActiveGuardianSession(
+    val id: String,
+    val userId: Long,
+    val name: String,
+    val startedAt: String,
+    val canViewStatus: Boolean,
+    val locationStatus: String? = null,
+    val riskStatus: String? = null,
+) {
+    val status: String? get() = if (canViewStatus) riskStatus ?: locationStatus else null
+}
 
 @Composable
 fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
@@ -59,7 +69,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
             }
             val active = registrations.mapNotNull { registration ->
                 val session = api.activeSession(registration.userId)
-                session?.let { ActiveGuardianSession(it.id, registration.userName, it.startedAt, registration.canViewStatus) }
+                session?.let { ActiveGuardianSession(it.id, registration.userId, registration.userName, it.startedAt, registration.canViewStatus) }
             }
             check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
             target?.let { alert ->
@@ -74,9 +84,10 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                     "이 알림에 해당하는 진행 중인 귀가를 확인할 수 없습니다." else null
                 com.example.safepath_test1.api.NotificationNavigation.consume(alert)
             }
-            val latestStatuses = rows.associate { it.id to it.status }
+            val previousRows = rows.associateBy { it.id }
             rows = active.distinctBy { it.id }.map { row ->
-                row.copy(status = latestStatuses[row.id].takeIf { row.canViewStatus })
+                val previous = previousRows[row.id]?.takeIf { row.canViewStatus && it.canViewStatus }
+                row.copy(locationStatus = previous?.locationStatus, riskStatus = previous?.riskStatus)
             }.sortedGuardianSessions()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { rows = emptyList(); selectedId = null; error = accountErrorMessage(e) }
@@ -90,6 +101,54 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
             revision++
         }
     }
+    fun updateRow(id: String, transform: (ActiveGuardianSession) -> ActiveGuardianSession) {
+        val previous = rows.firstOrNull { it.id == id && it.canViewStatus } ?: return
+        val updated = transform(previous)
+        rows = rows.map { if (it.id == id) updated else it }.sortedGuardianSessions()
+        if (previous.status != updated.status) {
+            val duration = when (updated.status) { "EMERGENCY" -> 900L; "RISK_SUSPECTED" -> 250L; else -> 0L }
+            if (duration > 0) {
+                guardianJourneyAlert(context, id, "${previous.name}님의 귀가 상태가 ${if (updated.status == "EMERGENCY") "위험" else "위험 의심"}으로 변경됐어요.")
+                val vibrator = context.getSystemService(android.os.Vibrator::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(android.os.VibrationEffect.createOneShot(duration, if (duration == 900L) 255 else 100))
+                else vibrator?.vibrate(duration)
+            }
+        }
+    }
+
+    val statusSessions = rows.filter { it.canViewStatus }.associate { it.id to it.userId }
+    LaunchedEffect(uid, statusSessions) {
+        if (uid == null) return@LaunchedEffect
+        val api = BackendRepository(context)
+        statusSessions.forEach { (id, userId) ->
+            launch {
+                while (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                    try {
+                        val events = api.riskEvents(userId, id).filter { it.sessionId == id && it.userId == userId }
+                        val status = when {
+                            events.any { it.status == "CONFIRMED" } -> "EMERGENCY"
+                            events.any { it.status == "PENDING" } -> "RISK_SUSPECTED"
+                            events.any { it.status == "DISMISSED" } -> "SAFE"
+                            else -> null
+                        }
+                        if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                            updateRow(id) { it.copy(riskStatus = status) }
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: retrofit2.HttpException) {
+                        if (error.code() in listOf(403, 404, 410)) {
+                            updateRow(id) { it.copy(riskStatus = null, locationStatus = null) }
+                        }
+                    } catch (error: Exception) {
+                        android.util.Log.w("ActiveGuardianScreen", "Could not refresh journey risk status", error)
+                    }
+                    delay(5_000)
+                }
+            }
+        }
+    }
+
     val sessionIds = rows.filter { live }.map { it.id }.sorted()
     LaunchedEffect(uid, sessionIds) {
         if (uid == null) return@LaunchedEffect
@@ -101,20 +160,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                             val channel = BackendRepository(context).monitoringChannel(id).channelId
                             guardianLocations(context, uid, channel).collect { update ->
                                 if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
-                                    val previous = rows.firstOrNull { it.id == id }
-                                    if (previous?.canViewStatus == true && previous.status != update.status) {
-                                        val duration = when (update.status) { "EMERGENCY" -> 900L; "RISK_SUSPECTED" -> 250L; else -> 0L }
-                                        if (duration > 0) {
-                                            guardianJourneyAlert(context, id, "${previous.name}님의 귀가 상태가 ${if (update.status == "EMERGENCY") "위험" else "위험 의심"}으로 변경됐어요.")
-                                            val vibrator = context.getSystemService(android.os.Vibrator::class.java)
-                                            if (android.os.Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(android.os.VibrationEffect.createOneShot(duration, if (duration == 900L) 255 else 100))
-                                            else vibrator?.vibrate(duration)
-                                        }
-                                    }
-                                    rows = rows.map { row ->
-                                        if (row.id == id && row.canViewStatus) row.copy(status = update.status)
-                                        else row
-                                    }.sortedGuardianSessions()
+                                    updateRow(id) { it.copy(locationStatus = update.status) }
                                 }
                             }
                         } catch (e: CancellationException) {
@@ -126,9 +172,9 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                                 return@launch
                             }
                         } catch (_: Exception) {
-                            rows = rows.map { if (it.id == id) it.copy(status = null) else it }.sortedGuardianSessions()
+                            rows = rows.map { if (it.id == id) it.copy(locationStatus = null) else it }.sortedGuardianSessions()
                         }
-                        rows = rows.map { if (it.id == id) it.copy(status = null) else it }.sortedGuardianSessions()
+                        rows = rows.map { if (it.id == id) it.copy(locationStatus = null) else it }.sortedGuardianSessions()
                         delay(5_000)
                     }
                 }
@@ -274,7 +320,7 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
         return org.json.JSONObject().put("type", "LineString").put("coordinates", coordinates).toString()
     }
     val planned = remember(points) { line(points) }
-    val safety = location?.status?.takeIf { session.canViewStatus }
+    val safety = session.status
     val status = when (safety) {
         "SAFE" -> "안전"
         "RISK_SUSPECTED" -> "위험 의심"

@@ -15,8 +15,9 @@ private const val TAG = "WearVoiceRelayService"
 
 // 서비스 객체는 이벤트마다 새로 만들어질 수 있어서, 조각을 이어 붙이는 버퍼·디코더·작업 순서는 앱 프로세스 단위로 둔다.
 // 디코더와 버퍼는 voiceExecutor 스레드에서만 만진다.
-private val voiceWindow = VoiceWindowBuffer()
-private val voiceGate = VoiceChunkGate()
+private var voiceWindow = VoiceWindowBuffer()
+private var voiceGate = VoiceChunkGate()
+private var voiceSessionId: String? = null
 private val voiceDecoder = VoiceAacDecoder()
 private val voiceExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(3), ThreadPoolExecutor.DiscardOldestPolicy())
 private var lastArrivalAt = 0L
@@ -26,7 +27,8 @@ private var lastArrivalAt = 0L
  *
  * 워치는 16kHz 모노 소리를 1초 단위로 AAC 압축해서 보낸다. 여기서 원본 소리(PCM)로 풀고, 조각을 이어 붙여
  * "최근 3초"를 만들고 WAV로 바꾼다. 밀려서 늦게 온 조각은 버린다(VoiceChunkGate).
- * AI 서버로 보내는 부분은 아직 없다(백엔드 주소가 정해지면 [handleChunk] 끝에 붙인다). 그때까지는
+ * 3초가 다 모인 창은 같은 구간의 움직임과 함께 AI 서버로 보낸다(WearAiUploader, 귀가 세션 중에만).
+ * 귀가 세션이 바뀌면 이전 세션의 소리가 섞이지 않도록 버퍼·순번·디코더를 새로 시작한다.
  * 도착 간격과 빠진 조각을 로그로 남기고, 디버그 빌드에서만 테스트용 WAV 파일을 저장한다(VoiceDebugRecorder).
  */
 class WearVoiceRelayService : WearableListenerService() {
@@ -56,6 +58,14 @@ class WearVoiceRelayService : WearableListenerService() {
         capturedAt: Long,
         receivedAt: Long,
     ) {
+        val sessionId = WearAiUploader.activeSessionId(this)
+        if (sessionId != voiceSessionId) {
+            Log.i(TAG, "Voice buffers reset for session change")
+            voiceDecoder.release()
+            voiceWindow = VoiceWindowBuffer()
+            voiceGate = VoiceChunkGate()
+            voiceSessionId = sessionId
+        }
         if (seq >= 0) {
             val decision = voiceGate.check(seq, capturedAt)
             if (!decision.accept) {
@@ -91,6 +101,9 @@ class WearVoiceRelayService : WearableListenerService() {
                 "watch->phone delay=${receivedAt - capturedAt}ms",
         )
         VoiceDebugRecorder.save(this, wav, capturedAt)
-        // TODO(서버 연동): 여기서 wav를 AI 서버로 보낸다.
+        // AI 명세는 최근 3초 창이다. 녹음을 막 시작해 3초가 안 모인 창과 순번이 없는 조각은 보내지 않는다.
+        if (seq >= 0 && window.size >= VOICE_BYTES_PER_SECOND * 3) {
+            WearAiUploader.submit(this, wav, seq, capturedAt, receivedAt)
+        }
     }
 }

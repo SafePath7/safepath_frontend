@@ -35,6 +35,7 @@ internal data class PhoneVoiceState(
     val uid: String,
     val sessionId: String,
     val status: String,
+    val riskEventId: Long? = null,
 )
 
 internal val phoneVoiceState = MutableStateFlow<PhoneVoiceState?>(null)
@@ -44,6 +45,7 @@ internal data class PhoneVoiceResult(
     @com.google.gson.annotations.SerializedName("captured_at") val capturedAt: Long?,
     @com.google.gson.annotations.SerializedName("is_danger") val isDanger: Boolean?,
     @com.google.gson.annotations.SerializedName("mode") val mode: String?,
+    @com.google.gson.annotations.SerializedName("event_id") val eventId: Long?,
 )
 
 internal interface PhoneVoiceAnalysisApi {
@@ -104,6 +106,7 @@ internal suspend fun detectPhoneVoice(context: Context, uid: String, session: St
     }
     val textType = MediaType.parse("text/plain")
     val wavType = MediaType.parse("audio/wav")
+    var riskEventId: Long? = null
     for (frame in frames) {
         if (auth.currentUser?.uid != uid) break
         if (System.currentTimeMillis() - frame.capturedAt > 5_000L) continue
@@ -132,15 +135,19 @@ internal suspend fun detectPhoneVoice(context: Context, uid: String, session: St
             ) {
                 val status = when {
                     result.mode == "dummy" || result.isDanger == null -> "UNAVAILABLE"
-                    result.isDanger -> "RISK_SUSPECTED"
+                    result.isDanger && result.eventId != null -> {
+                        riskEventId = result.eventId
+                        "RISK_SUSPECTED"
+                    }
+                    result.isDanger -> "UNAVAILABLE"
                     else -> "SAFE"
                 }
-                phoneVoiceState.value = PhoneVoiceState(uid, session, status)
+                phoneVoiceState.value = PhoneVoiceState(uid, session, status, riskEventId)
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            phoneVoiceState.value = PhoneVoiceState(uid, session, "UNAVAILABLE")
+            phoneVoiceState.value = PhoneVoiceState(uid, session, "UNAVAILABLE", riskEventId)
             Log.w("PhoneVoiceDetection", "AI voice analysis request failed", error)
             delay(2_000L)
         }

@@ -82,7 +82,7 @@ fun DepartureScreen(
     val context = LocalContext.current
     val guardians = remember { readServerGuardians(context) }
     var selected by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var phoneVoiceEnabled by rememberSaveable { mutableStateOf(false) }
+    var phoneVoiceEnabled by rememberSaveable { mutableStateOf(true) }
     val microphonePermission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { granted -> phoneVoiceEnabled = granted }
@@ -260,7 +260,12 @@ fun DepartureScreen(
                 )
                 val message = request.validationError()
                 if (message != null) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
-                else {
+                else if (phoneVoiceEnabled && androidx.core.content.ContextCompat.checkSelfPermission(
+                        context, android.Manifest.permission.RECORD_AUDIO,
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    microphonePermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                } else {
                     val client = com.example.safepath_test1.session.JourneyEndAuth
                     client.biometricKeyAlias?.let { runCatching { com.example.safepath_test1.session.BiometricSessionSigner.deleteKey(it) } }
                     client.biometricKeyAlias = null
