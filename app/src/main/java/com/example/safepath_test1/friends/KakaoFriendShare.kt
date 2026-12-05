@@ -5,14 +5,14 @@ import android.content.Context
 import android.content.Intent
 
 /** 카카오톡 수신자 선택 화면을 열며, 실제 전송 완료 여부는 확인하지 않는다. */
-fun shareFriendInvite(context: Context, invite: CreatedFriendInvite): String? {
+fun shareFriendInvite(context: Context, inviteCode: String): String? {
     val intent =
         Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             setPackage("com.kakao.talk")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "${invite.senderName}님이 SafePath 친구 연결을 요청했어요.\n아래 링크에서 요청자 정보를 확인하고 수락해 주세요.\n${invite.url}",
+                "SafePath 친구 초대예요. 수락하면 서로 친구가 되어 각자의 귀가를 볼 수 있어요.\n${guardianInviteUrl(inviteCode)}",
             )
         }
     return try {

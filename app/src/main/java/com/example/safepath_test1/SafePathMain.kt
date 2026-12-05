@@ -11,6 +11,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -40,12 +45,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.safepath_test1.session.JourneyEndAuth
+import com.example.safepath_test1.session.deviationQuestion
 import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.model.PlaceSelection
 import com.example.safepath_test1.ui.SafePathTab
+import com.example.safepath_test1.ui.components.FloatingBottomBarHeight
 import com.example.safepath_test1.ui.components.SafePathBottomBar
-import com.example.safepath_test1.ui.guardian.GuardianScreen
+import com.example.safepath_test1.ui.guardian.FriendsScreen
 import com.example.safepath_test1.ui.home.HomeScreen
+import com.example.safepath_test1.ui.home.RouteDeviationScreen
 import com.example.safepath_test1.ui.login.LoginPage
 import com.example.safepath_test1.ui.login.SignupScreen
 import com.example.safepath_test1.ui.profile.ProfileScreen
@@ -59,9 +67,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.example.safepath_test1.api.AccountRepository
 import com.example.safepath_test1.api.accountErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val context = LocalContext.current
@@ -87,42 +97,101 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val sessions = remember(context) { context.getSharedPreferences("backend_sessions", android.content.Context.MODE_PRIVATE) }
     var sessionId by remember(uid) { mutableStateOf(uid?.let { sessions.getString(it, null) }) }
     var sessionRoute by remember(uid) { mutableStateOf<com.example.safepath_test1.api.SelectedRouteBody?>(null) }
-    val question by com.example.safepath_test1.session.deviationQuestion.collectAsState()
+    val question by deviationQuestion.collectAsState()
     question?.takeIf { it.uid == uid && it.session == sessionId }?.let { notice ->
         var sending by remember(notice) { mutableStateOf(false) }
-        val answerScope = rememberCoroutineScope()
+        var answerError by remember(notice) { mutableStateOf<String?>(null) }
         fun answer(value: String) {
             if (sending) return
             sending = true
-            answerScope.launch {
+            answerError = null
+            scope.launch {
                 try {
+                    if (deviationQuestion.value !== notice) return@launch
                     backendRepository.answerDeviation(notice.session, notice.id, value)
-                    if (value == "YES") {
-                        val route = backendRepository.sessionStatus(notice.session).selectedRoute
-                        sessionRoute = route
+                    deviationQuestion.compareAndSet(notice, null)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    val status = (error as? retrofit2.HttpException)?.code()
+                    if (status in listOf(403, 404, 409)) {
+                        deviationQuestion.compareAndSet(notice, null)
+                        android.widget.Toast.makeText(context, accountErrorMessage(error), android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        answerError = accountErrorMessage(error)
                     }
-                    com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    if (e is retrofit2.HttpException && e.code() in listOf(403, 404, 409))
-                        com.example.safepath_test1.session.deviationQuestion.compareAndSet(notice, null)
-                    android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show()
-                } finally { sending = false }
+                    return@launch
+                } finally {
+                    sending = false
+                }
+
+                if (value == "YES") {
+                    sessionRoute = null
+                    while (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid) {
+                        try {
+                            val updatedRoute = backendRepository.sessionStatus(notice.session).selectedRoute
+                            if (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid) {
+                                sessionRoute = updatedRoute
+                            }
+                            break
+                        } catch (error: CancellationException) { throw error }
+                        catch (error: Exception) {
+                            Log.w("SafePathMain", "Could not refresh route after deviation response", error)
+                            if ((error as? retrofit2.HttpException)?.code() in listOf(403, 404)) break
+                            delay(3_000)
+                        }
+                    }
+                }
             }
         }
-        AlertDialog(onDismissRequest = {}, title = { Text("경로를 다시 찾을까요?") },
-            text = { Text("선택한 경로에서 벗어났습니다.") },
-            confirmButton = { TextButton(enabled = !sending, onClick = { answer("YES") }) { Text("재탐색") } },
-            dismissButton = { TextButton(enabled = !sending, onClick = { answer("NO") }) { Text("기존 경로 유지") } })
+        RouteDeviationScreen(
+            sending = sending,
+            error = answerError,
+            onReroute = { answer("YES") },
+            onKeepRoute = { answer("NO") },
+        )
     }
     fun startLocationSharing(userId: String, channel: String) {
         val intent = android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java)
             .putExtra("uid", userId).putExtra("channel", channel)
         ContextCompat.startForegroundService(context, intent)
     }
-    var testJourneyPending by remember(uid) { mutableStateOf(sessionId != null) }
-    val testJourneyActive = sessionId != null
-    var showGuardianManagement by rememberSaveable { mutableStateOf(false) }
+    var journeyPending by remember(uid) { mutableStateOf(sessionId != null) }
+    val journeyActive = sessionId != null
+    val phoneVoice by com.example.safepath_test1.session.phoneVoiceState.collectAsState()
+    var pendingRiskSession by remember(sessionId) { mutableStateOf<String?>(null) }
+    var confirmedRiskSession by remember(sessionId) { mutableStateOf<String?>(null) }
+    val sosBlocked = journeyActive && (watchAlertAt != null ||
+        (confirmedRiskSession != null && confirmedRiskSession == sessionId))
+    LaunchedEffect(uid, sessionId) {
+        val activeSession = sessionId ?: return@LaunchedEffect
+        val activeUid = uid ?: return@LaunchedEffect
+        var accountId: Long? = null
+        while (true) {
+            try {
+                val userId = accountId ?: AccountRepository(context).profile().userId.also { accountId = it }
+                val events = backendRepository.riskEvents(userId).filter {
+                    it.userId == userId && it.sessionId == activeSession
+                }
+                val confirmed = events.any { it.status == "CONFIRMED" }
+                val pending = events.any { it.status == "PENDING" }
+                if (sessionId == activeSession && FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
+                    confirmedRiskSession = activeSession.takeIf { confirmed }
+                    pendingRiskSession = activeSession.takeIf { pending }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("SafePathMain", "Could not refresh journey risk status", error)
+            }
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
+
+    val incomingInvite by com.example.safepath_test1.friends.GuardianInviteLink.code.collectAsState()
+    LaunchedEffect(incomingInvite) {
+        if (incomingInvite != null) selectedTab = SafePathTab.Friends.name
+    }
     LaunchedEffect(uid) {
         if (uid == null) return@LaunchedEffect
         try {
@@ -149,7 +218,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     sessions.getString("$uid.channel", null)?.let { channel ->
                         com.example.safepath_test1.session.LocationQueue(context).use { it.clear(uid, channel) }
                     }
-                    sessions.edit().remove(uid).remove("$uid.channel").apply()
+                    sessions.edit().remove(uid).remove("$uid.channel").remove("$uid.phone_voice").apply()
                     context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                     sessionId = null; JourneyEndAuth.clear()
                     android.widget.Toast.makeText(context, "서버에 활성 귀가 세션이 없어 복구할 수 없습니다.", android.widget.Toast.LENGTH_LONG).show()
@@ -158,10 +227,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show() }
         }
-        testJourneyPending = false
+        journeyPending = false
     }
-    LaunchedEffect(selectedTab, showGuardianManagement) {
-        if (selectedTab == SafePathTab.Home.name && !testJourneyPending) {
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == SafePathTab.Home.name && !journeyPending) {
             val saved = uid?.let { sessions.getString(it, null) }
             if (saved != sessionId) {
                 sessionId = saved
@@ -174,19 +243,26 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     var destination by
         rememberSaveable(stateSaver = placeSelectionSaver) { mutableStateOf(PlaceSelection()) }
     var showSosConfirmation by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(sosBlocked) {
+        if (sosBlocked) showSosConfirmation = false
+    }
     var hasLocationPermission by remember { mutableStateOf(isLocationPermissionGranted(context)) }
     LaunchedEffect(permissionRevision) {
         hasLocationPermission = isLocationPermissionGranted(context)
     }
+    val trail = remember(uid, sessionId) { com.example.safepath_test1.ui.home.JourneyTrail() }
+    var travelledLine by remember(uid, sessionId) { mutableStateOf<String?>(null) }
     AppLocationTracker(context, hasLocationPermission) { location, _, measuredAt ->
-        currentLocation = location
-        locationUpdatedAt = measuredAt
+        if (!journeyActive || trail.append(location, measuredAt)) {
+            currentLocation = location
+            locationUpdatedAt = measuredAt
+            if (journeyActive) travelledLine = trail.line()
+        }
     }
 
     val tab = SafePathTab.entries.find { it.name == selectedTab } ?: SafePathTab.Home
     BackHandler(enabled = tab != SafePathTab.Home) {
-        if (showGuardianManagement && tab == SafePathTab.Friends) showGuardianManagement = false
-        else selectedTab = if (tab == SafePathTab.Guardian) SafePathTab.Friends.name else SafePathTab.Home.name
+        selectedTab = if (tab == SafePathTab.Guardian) SafePathTab.Friends.name else SafePathTab.Home.name
     }
 
     Box(
@@ -194,20 +270,32 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             Modifier.fillMaxSize()
                 .background(if (tab == SafePathTab.Home) Color.White else AppBackground)
     ) {
+        com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(
+            viewerLocation = currentLocation,
+            modifier = if (tab == SafePathTab.Guardian) Modifier.fillMaxSize().padding(bottom = 100.dp) else Modifier.size(0.dp),
+            onBack = { selectedTab = SafePathTab.Friends.name },
+        )
         when (tab) {
             SafePathTab.Home ->
                 HomeScreen(
                     currentLocation = currentLocation,
                     locationUpdatedAt = locationUpdatedAt,
                     hasLocationPermission = hasLocationPermission,
-                    testJourneyActive = testJourneyActive,
-                    testJourneyPending = testJourneyPending,
+                    journeyActive = journeyActive,
+                    journeyPending = journeyPending,
                     sessionRoute = sessionRoute,
-                    onTestJourneyStart = { route, _, destinationName, selectedRegistrations, _, _, _, _, routeType ->
-                        if (testJourneyPending || sessionId != null) {
+                    travelledLine = travelledLine,
+                    safetyStatus = when {
+                        confirmedRiskSession == sessionId && sessionId != null -> "EMERGENCY"
+                        pendingRiskSession == sessionId && sessionId != null -> "RISK_SUSPECTED"
+                        phoneVoice?.uid == uid && phoneVoice?.sessionId == sessionId && sessionId != null -> phoneVoice?.status
+                        else -> null
+                    },
+                    onJourneyStart = { route, _, destinationName, selectedRegistrations, _, _, _, _, routeType, phoneVoiceEnabled ->
+                        if (journeyPending || sessionId != null) {
                             android.widget.Toast.makeText(context, "이미 진행 중인 귀가가 있습니다.", android.widget.Toast.LENGTH_LONG).show()
                         } else {
-                        testJourneyPending = true
+                        journeyPending = true
                         scope.launch {
                             try {
                                 val user = uid ?: error("로그인이 필요합니다.")
@@ -230,7 +318,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 val session = backendRepository.startSession(selected.map { it.guardianId }, serverRoute)
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = session.channelId
-                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).commit()) {
+                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).putBoolean("$user.phone_voice", phoneVoiceEnabled).commit()) {
                                     runCatching { backendRepository.endSession(session.id) }
                                     error("세션을 기기에 저장하지 못했습니다.")
                                 }
@@ -250,12 +338,12 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 val message = if (e is retrofit2.HttpException && e.code() == 409) "이미 진행 중인 귀가가 있습니다." else accountErrorMessage(e)
                                 android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                             }
-                            finally { testJourneyPending = false }
+                            finally { journeyPending = false }
                         }
                         }
                     },
-                    onTestJourneyEnd = {
-                        testJourneyPending = true
+                    onJourneyEnd = {
+                        journeyPending = true
                         scope.launch {
                             try {
                                 val user = uid ?: error("로그인이 필요합니다.")
@@ -267,11 +355,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 sessions.getString("$user.channel", null)?.let { channel ->
                                     com.example.safepath_test1.session.LocationQueue(context).use { it.clear(user, channel) }
                                 }
-                                sessions.edit().remove(user).remove("$user.channel").apply(); sessionId = null; sessionRoute = null; JourneyEndAuth.clear()
+                                sessions.edit().remove(user).remove("$user.channel").remove("$user.phone_voice").apply(); sessionId = null; sessionRoute = null; JourneyEndAuth.clear()
+                                selectedTab = SafePathTab.Home.name
+                                destination = PlaceSelection()
+                                origin = currentLocation?.let { PlaceSelection("현재 위치", it.latitude, it.longitude) } ?: PlaceSelection()
                                 android.widget.Toast.makeText(context, "귀가 세션이 종료되었습니다.", android.widget.Toast.LENGTH_LONG).show()
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show() }
-                            finally { testJourneyPending = false }
+                            finally { journeyPending = false }
                         }
                     },
                     origin = origin,
@@ -285,53 +376,79 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-            SafePathTab.Friends ->
-                if (showGuardianManagement) com.example.safepath_test1.ui.guardian.BackendGuardianScreen(modifier = Modifier.padding(bottom = 100.dp), onBack = { showGuardianManagement = false })
-                else com.example.safepath_test1.ui.guardian.FriendsScreen(
-                    modifier = Modifier.padding(bottom = 100.dp),
-                    onManageGuardians = { selectedTab = SafePathTab.Guardian.name },
-                    onInviteCreated = { invite ->
-                        com.example.safepath_test1.friends.shareFriendInvite(context, invite)?.let { error ->
-                            android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-            SafePathTab.Guardian -> com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(viewerLocation = currentLocation, modifier = Modifier.padding(bottom = 100.dp), onBack = { selectedTab = SafePathTab.Friends.name })
+            SafePathTab.Friends -> FriendsScreen(
+                modifier = Modifier.navigationBarsPadding().padding(bottom = 88.dp),
+                onMonitor = { selectedTab = SafePathTab.Guardian.name },
+            )
+            SafePathTab.Guardian -> Unit
             SafePathTab.Profile ->
                 ProfileScreen(
                     hasLocationPermission = hasLocationPermission,
                     onLogout = onLogout,
-                    modifier = Modifier.padding(bottom = 100.dp),
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = 80.dp),
                 )
         }
 
-        if (testJourneyActive && tab == SafePathTab.Home) {
-            JourneySafetyControls(
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 12.dp),
-                sessionKey = requireNotNull(sessionId),
-                location = currentLocation,
-                onSos = {
-                    if (context.getSharedPreferences("safe_path_settings", android.content.Context.MODE_PRIVATE).getBoolean("sos_enabled", true)) showSosConfirmation = true
-                    else android.widget.Toast.makeText(context, "설정에서 SOS 버튼을 활성화해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
-                },
-            )
+        fun sendSos() {
+            if (sosPending || sosBlocked) return
+            showSosConfirmation = false
+            sosPending = true
+            scope.launch {
+                try {
+                    val result = backendRepository.sos()
+                    sentSos = result.successCount > 0
+                    val message = when {
+                        result.successCount == 0 && result.failureCount == 0 -> "알림을 받을 수 있는 보호자가 없습니다."
+                        result.successCount == 0 -> "SOS 알림 발송에 실패했습니다. 다른 방법으로 도움을 요청해 주세요."
+                        else -> "SOS 알림 서버 발송 성공 ${result.successCount}건, 실패 ${result.failureCount}건"
+                    }
+                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                    showSosConfirmation = false
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show() }
+                finally { sosPending = false }
+            }
         }
-        if (tab == SafePathTab.Home && !testJourneyActive) {
-            androidx.compose.material3.FloatingActionButton(
-                onClick = {
-                    if (context.getSharedPreferences("safe_path_settings", android.content.Context.MODE_PRIVATE).getBoolean("sos_enabled", true)) showSosConfirmation = true
-                    else android.widget.Toast.makeText(context, "설정에서 SOS 버튼을 활성화해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 110.dp),
-                containerColor = com.example.safepath_test1.ui.theme.DangerRed,
+
+        val sosButton: @Composable () -> Unit = {
+            val openSos = {
+                if (context.getSharedPreferences("safe_path_settings", android.content.Context.MODE_PRIVATE).getBoolean("sos_enabled", true)) {
+                    if (journeyActive) showSosConfirmation = true else sendSos()
+                }
+                else android.widget.Toast.makeText(context, "설정에서 SOS 버튼을 활성화해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            Surface(
+                color = if (sosBlocked) com.example.safepath_test1.ui.theme.TextMuted
+                    else com.example.safepath_test1.ui.theme.DangerRed,
                 contentColor = Color.White,
-                shape = androidx.compose.foundation.shape.CircleShape,
-            ) { Text("SOS", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+                shape = CircleShape,
+                shadowElevation = 6.dp,
+            ) {
+                Box(
+                    modifier = Modifier.size(FloatingBottomBarHeight).combinedClickable(
+                        role = Role.Button,
+                        enabled = !sosBlocked && !sosPending,
+                        onLongClickLabel = if (journeyActive) "SOS 전송 확인" else null,
+                        onLongClick = if (journeyActive) openSos else null,
+                        onClick = {
+                            if (journeyActive) {
+                                android.widget.Toast.makeText(context, "길게 누르면 SOS 전송을 확인합니다.", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                openSos()
+                            }
+                        },
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("SOS", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                }
+            }
         }
         SafePathBottomBar(
             selectedTab = tab,
             onTabSelected = { selectedTab = it.name },
             modifier = Modifier.align(Alignment.BottomCenter),
+            trailingButton = if (journeyActive) sosButton else null,
         )
 
         if (sentSos) {
@@ -339,7 +456,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 text = { Text((currentLocation?.let { "내 위치 ${it.latitude}, ${it.longitude}" } ?: "현재 위치 확인 중") + "\n이미 보낸 보호자 알림은 취소할 수 없습니다.") },
                 confirmButton = { TextButton(onClick = { sentSos = false }) { Text("확인 및 화면 해제") } })
         }
-        if (showSosConfirmation) {
+        if (showSosConfirmation && !sosBlocked) {
             AlertDialog(
                 onDismissRequest = { if (!sosPending) showSosConfirmation = false },
                 title = { Text("보호자에게 SOS를 보낼까요?") },
@@ -350,22 +467,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     Button(
                         enabled = !sosPending,
                         onClick = {
-                            sosPending = true
-                            scope.launch {
-                                try {
-                                    val result = backendRepository.sos()
-                                    sentSos = result.successCount > 0
-                                    val message = when {
-                                        result.successCount == 0 && result.failureCount == 0 -> "알림을 받을 수 있는 보호자가 없습니다."
-                                        result.successCount == 0 -> "SOS 알림 발송에 실패했습니다. 다른 방법으로 도움을 요청해 주세요."
-                                        else -> "SOS 알림 서버 발송 성공 ${result.successCount}건, 실패 ${result.failureCount}건"
-                                    }
-                                    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
-                                    showSosConfirmation = false
-                                } catch (e: CancellationException) { throw e }
-                                catch (e: Exception) { android.widget.Toast.makeText(context, accountErrorMessage(e), android.widget.Toast.LENGTH_LONG).show() }
-                                finally { sosPending = false }
-                            }
+                            sendSos()
                         },
                     ) {
                         Text("SOS 전송")
@@ -416,7 +518,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     }
                 },
                 dismissButton = {
-                    TextButton(enabled = !releasePending, onClick = { hiddenAlertAt = alertAt; showSosConfirmation = true }) { Text("보호자에게 SOS 보내기") }
+                    TextButton(enabled = !releasePending && !sosBlocked, onClick = { hiddenAlertAt = alertAt; showSosConfirmation = true }) { Text("보호자에게 SOS 보내기") }
                 },
             )
         }

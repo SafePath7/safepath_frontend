@@ -6,9 +6,6 @@ import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal fun cacheServerFriends(context: Context, uid: String, friends: List<GuardianItem>) =
-    cacheContacts(context, "safe_path_server_friends", uid, friends)
-
 internal fun cacheServerGuardians(context: Context, uid: String, guardians: List<GuardianItem>) =
     cacheContacts(context, "safe_path_server_guardians", uid, guardians)
 
@@ -25,8 +22,6 @@ private fun cacheContacts(context: Context, store: String, uid: String, friends:
         .putString(uid, array.toString())
         .apply()
 }
-
-fun readServerFriends(context: Context): List<GuardianItem> = readContacts(context, "safe_path_server_friends", "친구")
 
 fun readServerGuardians(context: Context): List<GuardianItem> = readContacts(context, "safe_path_server_guardians", "보호자")
 

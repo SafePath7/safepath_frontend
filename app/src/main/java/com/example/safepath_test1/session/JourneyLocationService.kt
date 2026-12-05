@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -14,10 +15,12 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.safepath_test1.MainActivity
 import com.example.safepath_test1.R
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +57,7 @@ class JourneyLocationService : Service() {
     private var inFlight: Long? = null
     private var retryDelayMillis = 1_000L
     private var sender: Job? = null
+    private var phoneVoice: Job? = null
     private var inFlightTimestamp: Long? = null
     private var sentAt = 0L
     private lateinit var locations: LocationManager
@@ -74,13 +78,21 @@ class JourneyLocationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(4301, notification("위치 연결 중"))
+        val microphoneType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && phoneVoice?.isActive == true &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        ServiceCompat.startForeground(
+            this, 4301, notification("위치 연결 중"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or microphoneType,
+        )
         val uid = intent?.getStringExtra("uid") ?: return stopAndReturn()
         val channel = intent.getStringExtra("channel") ?: return stopAndReturn()
         if (FirebaseAuth.getInstance().currentUser?.uid != uid || !channel.matches(Regex("[A-Za-z0-9_-]{1,200}"))) return stopAndReturn()
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return stopAndReturn()
         if (ownerUid == uid && channelId == channel) return START_NOT_STICKY
+        phoneVoice?.cancel()
+        phoneVoice = null
         socket?.cancel()
         retry?.cancel()
         sender?.cancel()
@@ -98,6 +110,7 @@ class JourneyLocationService : Service() {
                 Log.w("JourneyLocation", "Location permission unavailable", e)
             }
         }
+        startPhoneVoice(uid, channel)
         connect()
         sender = scope.launch {
             var lastStoredAt = 0L
@@ -178,8 +191,11 @@ class JourneyLocationService : Service() {
                                 if (text.lineSequence().takeWhile { it.isNotEmpty() }.contains("subscription:deviation")) {
                                     val session = data.optString("sessionId")
                                     val question = data.optString("questionId")
-                                    if (runCatching { java.util.UUID.fromString(question) }.isSuccess)
+                                    if (session.isNotBlank() &&
+                                        runCatching { java.util.UUID.fromString(question) }.isSuccess
+                                    ) {
                                         deviationQuestion.value = DeviationQuestion(uid, session, question)
+                                    }
                                 } else {
                                     val instant = parseCapturedAt(data.optString("capturedAt"))
                                     val id = inFlight
@@ -220,19 +236,48 @@ class JourneyLocationService : Service() {
         retry = scope.launch { delay(waitMillis); connect() }
     }
 
+    private fun startPhoneVoice(uid: String, channel: String) {
+        val sessions = getSharedPreferences("backend_sessions", MODE_PRIVATE)
+        if (sessions.getString("$uid.channel", null) != channel || !sessions.getBoolean("$uid.phone_voice", false)) return
+        val session = sessions.getString(uid, null) ?: return
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                ServiceCompat.startForeground(
+                    this, 4301, notification("위치 연결 중 · 휴대폰 음성 감지"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
+            } catch (error: SecurityException) {
+                Log.w("JourneyLocationService", "Microphone foreground service unavailable", error)
+                return
+            }
+        }
+        phoneVoice = scope.launch {
+            try {
+                detectPhoneVoice(applicationContext, uid, session)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                phoneVoiceState.value = PhoneVoiceState(uid, session, "UNAVAILABLE")
+                Log.w("JourneyLocationService", "Phone voice detection stopped", error)
+            }
+        }
+    }
+
     private fun notification(status: String): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("journey_location", "안전귀가 위치 공유", NotificationManager.IMPORTANCE_LOW))
         val pending = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, "journey_location")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentTitle("안전귀가 진행 중")
-            .setContentText(status).setContentIntent(pending).setOngoing(true).build()
+            .setContentText(if (phoneVoice?.isActive == true) "$status · 휴대폰 음성 감지" else status).setContentIntent(pending).setOngoing(true).build()
     }
 
     private fun stopAndReturn(): Int { stopSelf(); return START_NOT_STICKY }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         deviationQuestion.value = null
+        phoneVoiceState.value = null
         channelId = null
         ownerUid = null
         subscribed = false

@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.safepath_test1.ui.guardian.readGuardians
+import com.example.safepath_test1.api.BackendRepository
 import com.example.safepath_test1.ui.settings.SettingsScreen
 import com.example.safepath_test1.ui.theme.*
 
@@ -55,7 +55,6 @@ fun ProfileScreen(
     val phone = state.phone
     val dialog = when (state.dialog) {
         ProfileDialog.NAME -> "name"
-        ProfileDialog.PHONE -> "phone"
         ProfileDialog.WITHDRAW -> "withdraw"
         null -> null
     }
@@ -67,25 +66,23 @@ fun ProfileScreen(
     }
     if (dialog != null) AlertDialog(
         onDismissRequest = profileViewModel::dismissDialog,
-        title = { Text(when (dialog) { "name" -> "회원정보 수정"; "phone" -> "전화번호 변경"; else -> "회원 탈퇴" }) },
+        title = { Text(when (dialog) { "name" -> "회원정보 수정"; else -> "회원 탈퇴" }) },
         text = {
             when (dialog) {
                 "name" -> OutlinedTextField(editedName, profileViewModel::editName, label = { Text("이름") }, singleLine = true, enabled = !busy)
-                "phone" -> Text("전화번호 변경은 새 번호의 SMS 인증을 서버에서 확인하는 기능이 준비된 후 사용할 수 있습니다.")
                 else -> Text("서버의 회원정보를 삭제하고 로그아웃합니다. Google/Firebase 계정과 Firestore 친구 정보는 삭제되지 않습니다. 계속하시겠습니까?")
             }
         },
         confirmButton = {
             TextButton(enabled = !busy && (dialog != "name" || (editedName.isNotBlank() && editedName.trim().codePointCount(0, editedName.trim().length) <= 100)), onClick = {
                 when (state.dialog) {
-                    ProfileDialog.PHONE -> profileViewModel.dismissDialog()
                     ProfileDialog.NAME -> profileViewModel.saveName()
                     ProfileDialog.WITHDRAW -> profileViewModel.withdraw()
                     null -> Unit
                 }
-            }) { Text(if (dialog == "phone") "확인" else if (dialog == "name") "저장" else "탈퇴") }
+            }) { Text(if (dialog == "name") "저장" else "탈퇴") }
         },
-        dismissButton = { if (dialog != "phone") TextButton(enabled = !busy, onClick = profileViewModel::dismissDialog) { Text("취소") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = profileViewModel::dismissDialog) { Text("취소") } },
     )
     if (showAccountSettings) AlertDialog(
         onDismissRequest = { showAccountSettings = false },
@@ -94,8 +91,6 @@ fun ProfileScreen(
             Column {
                 ProfileAction("정보 수정") { showAccountSettings = false; profileViewModel.openDialog(ProfileDialog.NAME) }
                 HorizontalDivider(color = AppBorder)
-                ProfileAction("전화번호 변경") { showAccountSettings = false; profileViewModel.openDialog(ProfileDialog.PHONE) }
-                HorizontalDivider(color = AppBorder)
                 ProfileAction("앱 설정") { showAccountSettings = false; showSettings = true }
                 HorizontalDivider(color = AppBorder)
                 ProfileAction("회원 탈퇴", color = DangerRed) { showAccountSettings = false; profileViewModel.openDialog(ProfileDialog.WITHDRAW) }
@@ -103,25 +98,28 @@ fun ProfileScreen(
         },
         confirmButton = { TextButton(onClick = { showAccountSettings = false }) { Text("닫기") } },
     )
-    val friends = remember { readGuardians(context).size }
+    val accountUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+    val friends by produceState<Int?>(null, accountUid) {
+        if (accountUid != null) {
+            try {
+                value = BackendRepository(context).friends().distinctBy { it.memberId }.size
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                value = null
+            }
+        }
+    }
     Column(
         modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
             .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "내 정보",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineLarge,
-                color = TextMain,
-            )
-            TextButton(onClick = onLogout) { Text("로그아웃", color = TextMuted) }
-        }
+        Text("내 정보", style = MaterialTheme.typography.headlineLarge, color = TextMain)
         Surface(
             color = Color.White,
             shape = MaterialTheme.shapes.large,
@@ -163,16 +161,16 @@ fun ProfileScreen(
                         Text("설정")
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProfileStat("$friends", "연결된 친구", Modifier.weight(1f))
-                    ProfileStat("—", "보호 중", Modifier.weight(1f))
-                }
+                friends?.let { ProfileStat(it.toString(), "연결된 친구", Modifier.fillMaxWidth()) }
                 accountError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             }
         }
         VoiceProfileCard()
         Text("안전 설정", style = MaterialTheme.typography.titleMedium, color = TextMain)
         ProfileDetectionSettings(hasLocationPermission, onSettingsClick = { showSettings = true })
+        TextButton(onClick = onLogout, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("로그아웃", color = TextMuted)
+        }
     }
 }
 

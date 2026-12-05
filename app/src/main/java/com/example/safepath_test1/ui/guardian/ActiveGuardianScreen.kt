@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.ui.map.SafePathKakaoMapView
-import com.example.safepath_test1.wear.haversineMeters
+import com.example.safepath_test1.ui.map.JourneyRouteColor
+import com.example.safepath_test1.ui.map.JourneyHistoryColor
 
 private data class ActiveGuardianSession(val id: String, val name: String, val startedAt: String, val canViewStatus: Boolean, val status: String? = null)
 
@@ -45,15 +46,6 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
     var error by remember(uid) { mutableStateOf<String?>(null) }
     var loading by remember(uid) { mutableStateOf(true) }
     var selectedId by remember(uid) { mutableStateOf<String?>(null) }
-    val prefs = remember(context) { context.getSharedPreferences("guardian_sos", android.content.Context.MODE_PRIVATE) }
-    var lastSos by remember(uid) { mutableStateOf(uid?.let { prefs.getString(it, null) }) }
-    DisposableEffect(uid, prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
-            if (key == uid && uid != null) lastSos = store.getString(uid, null)
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
     val target by com.example.safepath_test1.api.NotificationNavigation.openProtection.collectAsState()
     var notice by remember(uid) { mutableStateOf<String?>(null) }
     LaunchedEffect(uid, revision, target) {
@@ -78,17 +70,26 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                     sender != null -> api.activeSession(sender.userId)?.id?.takeIf { id -> active.any { it.id == id } }
                     else -> null
                 }
-                notice = if (alert.type == "SOS") "${sender?.userName ?: "보호 대상자"}님의 긴급 SOS 요청" else if (selectedId != null) null else if (alert.type == "SESSION_ENDED") "${sender?.userName ?: "보호 대상자"}의 귀가 세션이 종료되었습니다." else "이 알림에 해당하는 진행 중인 귀가를 확인할 수 없습니다."
-                if (alert.type == "SOS") prefs.edit().putString(uid, notice + " · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date())).apply()
+                notice = if (selectedId == null && alert.type !in setOf("SOS", "SESSION_ENDED"))
+                    "이 알림에 해당하는 진행 중인 귀가를 확인할 수 없습니다." else null
                 com.example.safepath_test1.api.NotificationNavigation.consume(alert)
             }
-            rows = active.distinctBy { it.id }.sortedGuardianSessions()
+            val latestStatuses = rows.associate { it.id to it.status }
+            rows = active.distinctBy { it.id }.map { row ->
+                row.copy(status = latestStatuses[row.id].takeIf { row.canViewStatus })
+            }.sortedGuardianSessions()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { rows = emptyList(); selectedId = null; error = accountErrorMessage(e) }
         finally { loading = false }
     }
     // 서버의 목록 응답에는 상태가 없으므로 각 채널의 최신 상태를 구독한다.
     var live by androidx.compose.runtime.saveable.rememberSaveable(uid) { mutableStateOf(true) }
+    LaunchedEffect(uid) {
+        if (uid != null) while (true) {
+            delay(15_000)
+            revision++
+        }
+    }
     val sessionIds = rows.filter { live }.map { it.id }.sorted()
     LaunchedEffect(uid, sessionIds) {
         if (uid == null) return@LaunchedEffect
@@ -104,6 +105,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                                     if (previous?.canViewStatus == true && previous.status != update.status) {
                                         val duration = when (update.status) { "EMERGENCY" -> 900L; "RISK_SUSPECTED" -> 250L; else -> 0L }
                                         if (duration > 0) {
+                                            guardianJourneyAlert(context, id, "${previous.name}님의 귀가 상태가 ${if (update.status == "EMERGENCY") "위험" else "위험 의심"}으로 변경됐어요.")
                                             val vibrator = context.getSystemService(android.os.Vibrator::class.java)
                                             if (android.os.Build.VERSION.SDK_INT >= 26) vibrator?.vibrate(android.os.VibrationEffect.createOneShot(duration, if (duration == 900L) 255 else 100))
                                             else vibrator?.vibrate(duration)
@@ -137,7 +139,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
     if (selected != null) {
         BackHandler { selectedId = null }
         Box(modifier.fillMaxSize()) {
-            ActiveGuardianDetail(selected, viewerLocation, notice ?: lastSos, live, { live = it }, onBack = { selectedId = null }, modifier = Modifier.fillMaxSize())
+            ActiveGuardianDetail(selected, viewerLocation, live, { live = it }, onBack = { selectedId = null }, modifier = Modifier.fillMaxSize())
             GuardianBackButton(onBack = { selectedId = null }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp))
         }
         return
@@ -161,7 +163,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                 }
             }
         }
-        (notice ?: lastSos)?.let { Text(it, color = DangerRed) }
+        notice?.let { Text(it, color = DangerRed) }
         Text("진행 중인 귀가", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextMain)
         when {
             loading -> GuardianStatePanel("귀가 정보를 확인하고 있어요", "잠시만 기다려 주세요.")
@@ -204,7 +206,7 @@ private fun GuardianBackButton(onBack: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation: GeoPoint?, notice: String?, live: Boolean, setLive: (Boolean) -> Unit, onBack: () -> Unit, modifier: Modifier) {
+private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation: GeoPoint?, live: Boolean, setLive: (Boolean) -> Unit, onBack: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val uid = FirebaseAuth.getInstance().currentUser?.uid
     var route by remember(session.id, uid) { mutableStateOf<com.example.safepath_test1.api.SelectedRouteBody?>(null) }
@@ -213,40 +215,44 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
     var revision by remember(session.id, uid) { mutableIntStateOf(0) }
     var location by remember(session.id, uid) { mutableStateOf<GuardianLocation?>(null) }
     var connection by remember(session.id, uid) { mutableStateOf("연결 중") }
-    val history = remember(session.id, uid) { mutableStateListOf<GuardianLocation>() }
+    var travelled by remember(session.id, uid) { mutableStateOf<String?>(null) }
     LaunchedEffect(session.id, uid, revision) {
         error = null
         loading = true
-        try {
-            val result = BackendRepository(context).monitoringRoute(session.id)
-            check(uid != null && FirebaseAuth.getInstance().currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
-            route = result
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = accountErrorMessage(e)
-        } finally {
-            loading = false
+        while (true) {
+            try {
+                val result = BackendRepository(context).monitoringRoute(session.id)
+                check(uid != null && FirebaseAuth.getInstance().currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+                route = result
+                error = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = accountErrorMessage(e)
+            } finally {
+                loading = false
+            }
+            delay(10_000)
         }
     }
     LaunchedEffect(session.id, uid, live) {
         if (!live) {
             location = null
-            history.clear()
+            travelled = null
             connection = "실시간 위치 꺼짐"
             return@LaunchedEffect
         }
         if (uid == null) return@LaunchedEffect
+        val trail = com.example.safepath_test1.ui.home.JourneyTrail()
         while (FirebaseAuth.getInstance().currentUser?.uid == uid) {
             try {
                 connection = "연결 중"
                 val channel = BackendRepository(context).monitoringChannel(session.id).channelId
                 guardianLocations(context, uid, channel).collect { update ->
                     if (FirebaseAuth.getInstance().currentUser?.uid != uid) return@collect
-                    if (location == null || update.capturedAt > location!!.capturedAt) {
+                    if (trail.append(GeoPoint(update.latitude, update.longitude), update.capturedAt)) {
                         location = update
-                        history.add(update)
-                        if (history.size > 1000) history.removeAt(0)
+                        travelled = trail.line()
                     }
                     connection = "위치 수신 중"
                 }
@@ -261,15 +267,13 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
     }
     val current = location?.let { GeoPoint(it.latitude, it.longitude) }
     val points = route?.coordinates?.map { GeoPoint(it.latitude, it.longitude) }.orEmpty()
-    val nearest = current?.let { position -> points.indices.minByOrNull { haversineMeters(position, points[it]) } }
     fun line(values: List<GeoPoint>): String? {
         if (values.size < 2) return null
         val coordinates = org.json.JSONArray()
         values.forEach { coordinates.put(org.json.JSONArray().put(it.longitude).put(it.latitude)) }
         return org.json.JSONObject().put("type", "LineString").put("coordinates", coordinates).toString()
     }
-    val travelled = line(history.map { GeoPoint(it.latitude, it.longitude) })
-    val remaining = line(if (nearest == null) points else points.drop(nearest))
+    val planned = remember(points) { line(points) }
     val safety = location?.status?.takeIf { session.canViewStatus }
     val status = when (safety) {
         "SAFE" -> "안전"
@@ -282,17 +286,17 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
             currentLocation = current,
             hasLocationPermission = true,
             recenterToken = 0,
+            followPosition = true,
             originPoint = points.firstOrNull(),
             viewerLocation = viewerLocation,
             destinationPoint = points.lastOrNull(),
             currentMarkerColor = when (safety) {
-                "SAFE" -> "#2EAD68"
                 "RISK_SUSPECTED" -> "#F59E0B"
                 "EMERGENCY" -> "#DC2626"
-                else -> "#5FA8D3"
+                else -> JourneyRouteColor
             },
-            routeLineGeoJson = travelled,
-            remainingRouteGeoJson = remaining,
+            routeLineGeoJson = planned,
+            travelledRouteGeoJson = travelled,
             showSafetyFacilities = false,
             modifier = Modifier.fillMaxSize(),
         )
@@ -308,13 +312,16 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
         }
         Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = Color.White, shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp), shadowElevation = 4.dp) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                notice?.let { Text(it, color = DangerRed, fontWeight = FontWeight.Bold) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("실시간 위치", Modifier.weight(1f))
                     Switch(checked = live, onCheckedChange = setLive)
                 }
                 Text("출발지: " + (points.firstOrNull()?.let { "%.5f, %.5f".format(it.latitude, it.longitude) } ?: "정보 없음"), style = MaterialTheme.typography.bodyMedium)
                 Text("목적지: " + (route?.destinationName?.takeIf { it.isNotBlank() } ?: "정보 없음"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (planned != null) JourneyLineLegend("예정 경로", JourneyRouteColor)
+                    if (travelled != null) JourneyLineLegend("이동 기록", JourneyHistoryColor)
+                }
                 Text(connection, color = TextMuted, style = MaterialTheme.typography.bodySmall)
                 Text("이동 기록은 이 화면을 연 뒤 수신한 위치부터 표시됩니다.", color = TextMuted, style = MaterialTheme.typography.bodySmall)
                 if (loading) Text("경로 정보를 확인하고 있어요.", color = TextMuted)
@@ -325,6 +332,32 @@ private fun ActiveGuardianDetail(session: ActiveGuardianSession, viewerLocation:
             }
         }
     }
+}
+
+@Composable
+private fun JourneyLineLegend(label: String, hex: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(width = 16.dp, height = 4.dp).background(Color(android.graphics.Color.parseColor(hex)), CircleShape))
+        Text(label, color = TextMuted, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+private fun guardianJourneyAlert(context: android.content.Context, session: String, message: String) {
+    val manager = context.getSystemService(android.app.NotificationManager::class.java)
+    val channel = "guardian_journey_changes"
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+        manager.createNotificationChannel(android.app.NotificationChannel(channel, "보호 대상자 귀가 알림", android.app.NotificationManager.IMPORTANCE_HIGH))
+    }
+    if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.POST_NOTIFICATIONS,
+        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) {
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        return
+    }
+    manager.notify(session, message.hashCode(), androidx.core.app.NotificationCompat.Builder(context, channel)
+        .setSmallIcon(android.R.drawable.ic_dialog_alert)
+        .setContentTitle("SafePath 귀가 알림").setContentText(message).setAutoCancel(true).build())
 }
 
 private fun guardianStartTime(value: String): String {
