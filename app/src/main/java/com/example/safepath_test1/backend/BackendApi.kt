@@ -36,7 +36,12 @@ internal interface RouteSearchApi {
     suspend fun routes(@Header("Authorization") auth: String, @Body body: RouteSearchBody): ServerRoutes
 }
 internal data class ServerFacility(val id: Long, val latitude: Double, val longitude: Double, val facilityType: String)
-internal data class ServerFacilities(val mode: String, val facilities: List<ServerFacility>)
+internal data class ServerFacilityCluster(val latitude: Double, val longitude: Double, val count: Long)
+internal data class ServerFacilities(
+    val mode: String,
+    val facilities: List<ServerFacility>?,
+    val clusters: List<ServerFacilityCluster>?,
+)
 internal interface FacilityApi {
     @GET("api/safety-facilities")
     suspend fun facilities(@Query("zoom") zoom: Int,
@@ -49,9 +54,8 @@ internal class MapBackend(context: Context) {
     private val facilities by lazy { backend.createApi(FacilityApi::class.java) }
     suspend fun routes(origin: RouteCoordinate, destination: RouteCoordinate) =
         backend.request { routes.routes(it, RouteSearchBody(origin, destination)) }
-    suspend fun facilities(lat: Double, lng: Double): ServerFacilities =
-        facilities.facilities(3, (lat - 0.015).coerceAtLeast(-90.0), (lng - 0.015).coerceAtLeast(-180.0),
-            (lat + 0.015).coerceAtMost(90.0), (lng + 0.015).coerceAtMost(180.0))
+    suspend fun facilities(zoom: Int, south: Double, west: Double, north: Double, east: Double) =
+        facilities.facilities(zoom, south, west, north, east)
 }
 data class SelectedRouteBody(val type: String, val coordinates: List<RouteCoordinate>, val distanceMeters: Double, val durationSeconds: Double, val safetyScore: Double?, val destinationName: String?)
 data class StartSessionBody(val guardianIds: List<Long>, val selectedRoute: SelectedRouteBody?)

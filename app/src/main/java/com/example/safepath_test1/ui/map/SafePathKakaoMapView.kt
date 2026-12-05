@@ -37,9 +37,10 @@ import com.kakao.vectormap.route.RouteLineSegment
 import com.kakao.vectormap.route.RouteLineStyle
 import com.kakao.vectormap.route.RouteLineStyles
 import com.kakao.vectormap.route.RouteLineStylesSet
-import kotlin.math.roundToInt
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.kakao.vectormap.GestureType
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -55,7 +56,13 @@ private const val DestinationLayerId = "safepath-destination"
 internal const val JourneyRouteColor = "#1769E0"
 internal const val JourneyHistoryColor = "#CF303D"
 
-private const val FacilityDisplayRadiusMeters = 5_000.0
+private data class FacilityViewport(
+    val zoom: Int,
+    val south: Double,
+    val west: Double,
+    val north: Double,
+    val east: Double,
+)
 private const val MaxCctvLabels = 2_000
 private const val MaxStreetlightLabels = 4_000
 
@@ -95,23 +102,34 @@ fun SafePathKakaoMapView(
     val latestFacilityStatus by rememberUpdatedState(onFacilityStatus)
     val mapView = remember(context) { MapView(context) }
     val mapBackend = remember(context) { com.example.safepath_test1.api.MapBackend(context) }
-    val facilityCache = remember { mutableMapOf<Pair<Int, Int>, Pair<Long, List<com.example.safepath_test1.api.ServerFacility>>>() }
-    var facilityCacheTick by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(30_000)
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (facilityCache.values.any { now - it.first >= 5 * 60_000L }) facilityCacheTick++
-        }
-    }
-
     var kakaoMap by remember { mutableStateOf<KakaoMap?>(null) }
     var hasCentered by remember { mutableStateOf(false) }
     var lastRecenterToken by remember { mutableIntStateOf(recenterToken) }
-    var facilityCenter by remember { mutableStateOf(currentLocation ?: SeoulFallback) }
-    val facilityLatitudeBucket = (facilityCenter.latitude * 100.0).roundToInt()
-    val facilityLongitudeBucket = (facilityCenter.longitude * 100.0).roundToInt()
+    var cameraRevision by remember { mutableIntStateOf(0) }
+    var browsingMap by remember { mutableStateOf(false) }
+    var mapSize by remember { mutableStateOf(IntSize.Zero) }
+    var facilityViewport by remember { mutableStateOf<FacilityViewport?>(null) }
+
+    LaunchedEffect(kakaoMap, cameraRevision, mapSize) {
+        val map = kakaoMap ?: return@LaunchedEffect
+        if (mapSize.width <= 0 || mapSize.height <= 0) return@LaunchedEffect
+        val corners = listOfNotNull(
+            map.fromScreenPoint(0, 0),
+            map.fromScreenPoint(mapSize.width - 1, 0),
+            map.fromScreenPoint(0, mapSize.height - 1),
+            map.fromScreenPoint(mapSize.width - 1, mapSize.height - 1),
+        )
+        if (corners.size != 4) return@LaunchedEffect
+        val south = corners.minOf { it.latitude }.coerceIn(-90.0, 90.0)
+        val west = corners.minOf { it.longitude }.coerceIn(-180.0, 180.0)
+        val north = corners.maxOf { it.latitude }.coerceIn(-90.0, 90.0)
+        val east = corners.maxOf { it.longitude }.coerceIn(-180.0, 180.0)
+        if (south >= north || west >= east) return@LaunchedEffect
+        // Kakao SDK zoom increases as the camera moves closer. The API's level goes the other way.
+        val level = (19 - map.zoomLevel).coerceIn(1, 14)
+        val zoom = if (north - south > 0.06 || east - west > 0.06) level.coerceAtLeast(4) else level
+        facilityViewport = FacilityViewport(zoom, south, west, north, east)
+    }
 
     // 화면 생명주기에 지도 자원을 맞추고 화면을 떠날 때 리스너와 지도를 해제한다.
     DisposableEffect(lifecycleOwner, mapView) {
@@ -139,11 +157,11 @@ fun SafePathKakaoMapView(
                 override fun getZoomLevel(): Int = 16
 
                 override fun onMapReady(map: KakaoMap) {
-                    facilityCenter = latestCurrentLocation ?: latestFallback ?: latestDestination ?: SeoulFallback
                     kakaoMap = map
-                    map.setOnCameraMoveEndListener { _, position, _ ->
-                        facilityCenter = GeoPoint(position.position.latitude, position.position.longitude)
+                    map.setOnCameraMoveStartListener { _, gesture ->
+                        if (gesture != GestureType.Unknown) browsingMap = true
                     }
+                    map.setOnCameraMoveEndListener { _, _, _ -> cameraRevision++ }
                     map.setOnMapClickListener { _, position, _, _ ->
                         latestOnMapClick?.invoke(GeoPoint(position.latitude, position.longitude))
                     }
@@ -159,12 +177,14 @@ fun SafePathKakaoMapView(
         }
     }
 
-    AndroidView(factory = { mapView }, modifier = modifier)
+    AndroidView(factory = { mapView }, modifier = modifier.onSizeChanged { mapSize = it })
 
     LaunchedEffect(kakaoMap, currentLocation, recenterToken, followPosition) {
         val map = kakaoMap ?: return@LaunchedEffect
         val location = currentLocation ?: return@LaunchedEffect
-        val shouldRecenter = followPosition || !hasCentered || recenterToken != lastRecenterToken
+        val recenterRequested = recenterToken != lastRecenterToken
+        if (recenterRequested) browsingMap = false
+        val shouldRecenter = recenterRequested || (!browsingMap && (followPosition || !hasCentered))
         if (shouldRecenter) {
             map.moveCamera(
                 CameraUpdateFactory.newCenterPosition(
@@ -228,7 +248,7 @@ fun SafePathKakaoMapView(
         }
     }
 
-    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityLatitudeBucket, facilityLongitudeBucket, facilityRetry, facilityCacheTick) {
+    LaunchedEffect(kakaoMap, showSafetyFacilities, facilityViewport, facilityRetry) {
         val manager = kakaoMap?.labelManager ?: return@LaunchedEffect
         val types = listOf(
             Triple(com.example.safepath_test1.location.FacilityType.CCTV, CctvLayerId, "marker_cctv.png"),
@@ -246,32 +266,20 @@ fun SafePathKakaoMapView(
         layers.forEach { (_, layer, _) -> layer.setVisible(showSafetyFacilities) }
         otherLayer?.setVisible(showSafetyFacilities)
         if (!showSafetyFacilities) return@LaunchedEffect
-        val cacheKey = facilityLatitudeBucket to facilityLongitudeBucket
-        val now = android.os.SystemClock.elapsedRealtime()
-        facilityCache.entries.removeAll { now - it.value.first >= 5 * 60_000L }
-        val facilities = try {
-            if (!facilityCache.containsKey(cacheKey)) {
-                var response: com.example.safepath_test1.api.ServerFacilities? = null
-                for (attempt in 0..2) {
-                    try {
-                        response = mapBackend.facilities(facilityLatitudeBucket / 100.0, facilityLongitudeBucket / 100.0)
-                        break
-                    } catch (error: java.io.IOException) {
-                        if (attempt == 2) throw error
-                        kotlinx.coroutines.delay(500L * (attempt + 1))
-                    }
-                }
-                val result = checkNotNull(response)
-                check(result.mode == "MARKER") { "Unexpected facility response mode" }
-                facilityCache[cacheKey] = android.os.SystemClock.elapsedRealtime() to result.facilities
-            }
-            facilityCache.values.asSequence().flatMap { it.second.asSequence() }.distinctBy { it.id }.toList()
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        val viewport = facilityViewport ?: return@LaunchedEffect
+        val result = try {
+            // Let the latest camera position replace an in-flight request after another move.
+            kotlinx.coroutines.delay(200)
+            mapBackend.facilities(viewport.zoom, viewport.south, viewport.west, viewport.north, viewport.east)
+                .also { check(it.mode == "MARKER" || it.mode == "CLUSTER") }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(MapTag, "안전시설 조회 실패", e)
             types.forEach { (type, _, _) -> latestFacilityStatus(type, false) }
             return@LaunchedEffect
         }
+        val facilities = result.facilities.orEmpty().distinctBy { it.id }
         layers.forEach { (_, layer, _) -> layer.removeAll() }
         otherLayer?.removeAll()
         layers.forEach { (type, layer, icon) ->
@@ -301,24 +309,23 @@ fun SafePathKakaoMapView(
             }
         if (otherLabels.isNotEmpty()) otherLayer?.addLodLabels(otherLabels)
 
-        // 다음 이동에서 기다리는 시간을 줄이도록 현재 위치 주변을 미리 조회한다.
-        kotlinx.coroutines.coroutineScope {
-            listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1).forEach { (latOffset, lngOffset) ->
-                val nearbyKey = (facilityLatitudeBucket + latOffset) to (facilityLongitudeBucket + lngOffset)
-                if (!facilityCache.containsKey(nearbyKey)) launch {
-                    try {
-                        val response = mapBackend.facilities(nearbyKey.first / 100.0, nearbyKey.second / 100.0)
-                        if (response.mode == "MARKER") {
-                            facilityCache[nearbyKey] = android.os.SystemClock.elapsedRealtime() to response.facilities
-                        }
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Log.d(MapTag, "주변 안전시설 사전 조회 실패", error)
-                    }
-                }
+        val clusterLabels = result.clusters.orEmpty().mapNotNull { cluster ->
+            if (cluster.latitude !in -90.0..90.0 || cluster.longitude !in -180.0..180.0 || cluster.count <= 0) {
+                return@mapNotNull null
             }
+            val bitmap = createDotBitmap(68, Color.rgb(36, 94, 175), 3)
+            Canvas(bitmap).drawText(
+                if (cluster.count > 999) "999+" else cluster.count.toString(),
+                34f, 42f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textAlign = Paint.Align.CENTER
+                    textSize = 21f
+                },
+            )
+            LabelOptions.from(LatLng.from(cluster.latitude, cluster.longitude)).setStyles(bitmap)
         }
+        if (clusterLabels.isNotEmpty()) otherLayer?.addLodLabels(clusterLabels)
     }
 
     LaunchedEffect(

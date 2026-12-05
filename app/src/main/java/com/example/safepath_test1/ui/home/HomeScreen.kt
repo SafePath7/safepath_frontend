@@ -137,19 +137,12 @@ fun HomeScreen(
     val routeTypes = remember { listOf(RouteType.Recommended, RouteType.Safe, RouteType.Shortest) }
     val routePagerState = rememberPagerState(initialPage = 0, pageCount = { routeTypes.size })
     val configuration = LocalConfiguration.current
-    val tallScreen = configuration.screenWidthDp > 0 && configuration.screenHeightDp >= 700 &&
-        configuration.screenHeightDp.toFloat() / configuration.screenWidthDp >= 1.7f
-    var selectedRouteIndex by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(tallScreen) {
-        if (tallScreen) selectedRouteIndex = routePagerState.settledPage
-        else routePagerState.scrollToPage(selectedRouteIndex)
-    }
-    val routeType = routeTypes[if (tallScreen) selectedRouteIndex else routePagerState.settledPage].name
+    val routeType = routeTypes[routePagerState.settledPage].name
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current.density
-    val maxPanelHeight = (configuration.screenHeightDp - 220).coerceIn(154, if (tallScreen) 560 else 320).toFloat()
+    val maxPanelHeight = (configuration.screenHeightDp - 220).coerceIn(154, 320).toFloat()
     var routePanelHeight by rememberSaveable { mutableStateOf(320f) }
-    LaunchedEffect(tallScreen) { routePanelHeight = maxPanelHeight }
+    LaunchedEffect(maxPanelHeight) { routePanelHeight = maxPanelHeight }
     val panelDrag = rememberDraggableState { delta ->
         routePanelHeight = (routePanelHeight.coerceIn(154f, maxPanelHeight) - delta / density).coerceIn(154f, maxPanelHeight)
     }
@@ -212,8 +205,8 @@ fun HomeScreen(
         homeViewModel.searchPlaces(destination.name, isDestinationSearchOpen, currentLocation)
     }
 
-    // 출발지·목적지 변경 시 경로를 다시 조회하고 워치 상태도 함께 갱신한다.
-    LaunchedEffect(origin, destination, destinationConfirmation) {
+    // 출발지·목적지 변경 시 미리보기 경로를 다시 조회한다.
+    LaunchedEffect(origin, destination, destinationConfirmation, journeyActive) {
         if (journeyActive) {
             stage = "navigation"
             return@LaunchedEffect
@@ -225,13 +218,11 @@ fun HomeScreen(
         if (!origin.hasCoordinates() || !destination.hasCoordinates()) {
             stage = "search"
             homeViewModel.loadRoutes(origin, destination)
-            com.example.safepath_test1.wear.WearMessenger.sendIdle(context)
             return@LaunchedEffect
         }
         isDestinationSearchOpen = false
         keyboardController?.hide()
         stage = "routes"
-        com.example.safepath_test1.wear.WearMessenger.sendRouteSearching(context)
         homeViewModel.loadRoutes(origin, destination)
     }
 
@@ -249,42 +240,14 @@ fun HomeScreen(
             org.json.JSONObject().put("type", "LineString").put("coordinates", points).toString()
         }
     }
-    // 사용자가 선택한 경로 탭을 워치와 동기화하고, 결과 조회 후 탭을 바꾸거나 현재 위치가 갱신되면 다시 전송한다.
-    LaunchedEffect(multiRouteResult, activeRoute, routeType, currentLocation, sessionRoute, stage) {
-        if (stage == "navigation" && sessionRoute != null) {
-            com.example.safepath_test1.wear.WearMessenger.sendRouteFound(
-                context, sessionRoute.type, sessionRoute.destinationName, sessionRoute.distanceMeters,
-                sessionLine, sessionRoute.coordinates.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) }, currentLocation
-            )
-            return@LaunchedEffect
-        }
-        if (multiRouteResult == null) return@LaunchedEffect
-        val selectedType = RouteType.valueOf(routeType)
-        val route = activeRoute
-        if (route != null) {
-            com.example.safepath_test1.wear.WearMessenger.sendRouteFound(
-                context = context,
-                routeType = selectedType.title,
-                destinationName =
-                    destination.name.ifBlank { null }?.takeUnless { it.startsWith("선택한 장소") },
-                distanceMeters = route.distanceMeters,
-                routeLineGeoJson = route.geoJsonLineString,
-                destinationPoint = destinationPoint,
-                currentPoint = currentLocation,
-                // 워치의 회전 안내("120m 후 우회전")용. 응답에 없으면 비어 있고 워치가 경로 모양으로 추측한다.
-                routeSteps =
-                    route.maneuvers.map {
-                        com.example.safepath_test1.wear.WearRouteStep(it.point, it.type, it.modifier)
-                    },
-            )
-        } else {
-            com.example.safepath_test1.wear.WearMessenger.sendIdle(context)
-        }
-    }
-
     LaunchedEffect(journeyActive) {
-        if (journeyActive) stage = "navigation"
-        else if (stage == "navigation") stage = "search"
+        if (journeyActive) isDestinationSearchOpen = false
+    }
+    LaunchedEffect(journeyActive, destination.hasCoordinates()) {
+        if (!journeyActive && !destination.hasCoordinates()) {
+            stage = "search"
+            routePagerState.scrollToPage(0)
+        }
     }
 
     if (stage == "departure") {
@@ -555,18 +518,6 @@ fun HomeScreen(
                             Modifier.weight(1f).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (tallScreen) {
-                                routeTypes.forEachIndexed { index, type ->
-                                    val route = when (type) {
-                                        RouteType.Safe -> multiRouteResult?.safeRoute
-                                        RouteType.Recommended -> multiRouteResult?.recommendedRoute
-                                        RouteType.Shortest -> multiRouteResult?.shortestRoute
-                                    }
-                                    RouteOptionCard(type, route, selected = selectedRouteIndex == index, fastest = multiRouteResult?.shortestRoute) {
-                                        selectedRouteIndex = index
-                                    }
-                                }
-                            } else {
                             HorizontalPager(
                                 state = routePagerState,
                                 pageSpacing = 8.dp,
@@ -605,13 +556,12 @@ fun HomeScreen(
                                     }
                                 }
                             }
-                            }
                         }
                         }
                         Button(
                             shape = MaterialTheme.shapes.small,
                             onClick = { stage = "departure" },
-                            enabled = activeRoute != null && (tallScreen || !routePagerState.isScrollInProgress),
+                            enabled = activeRoute != null && !routePagerState.isScrollInProgress,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         ) {
                             Text("이 경로로 출발 준비")
