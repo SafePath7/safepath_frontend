@@ -155,12 +155,46 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
         kotlinx.coroutines.coroutineScope {
             sessionIds.forEach { id ->
                 launch {
+                    val backend = BackendRepository(context)
+                    val archive = GuardianRouteArchive(context, uid, id)
+                    val travelled = ArrayDeque(archive.read(planned = false))
+                    var lastCapturedAt = Long.MIN_VALUE
+                    val routeRefresh = launch {
+                        while (true) {
+                            try {
+                                val route = backend.monitoringRoute(id)
+                                if (route != null && FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                                    archive.save(route.coordinates.map { GeoPoint(it.latitude, it.longitude) }, planned = true)
+                                }
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                android.util.Log.w("ActiveGuardianScreen", "Could not archive planned route", error)
+                            }
+                            delay(10_000)
+                        }
+                    }
                     while (FirebaseAuth.getInstance().currentUser?.uid == uid) {
                         try {
-                            val channel = BackendRepository(context).monitoringChannel(id).channelId
+                            val channel = backend.monitoringChannel(id).channelId
                             guardianLocations(context, uid, channel).collect { update ->
                                 if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
                                     updateRow(id) { it.copy(locationStatus = update.status) }
+                                    if (update.capturedAt > lastCapturedAt) {
+                                        lastCapturedAt = update.capturedAt
+                                        val point = GeoPoint(update.latitude, update.longitude)
+                                        if (travelled.lastOrNull() != point) {
+                                            travelled.addLast(point)
+                                            if (travelled.size > 10_000) travelled.removeFirst()
+                                            try {
+                                                archive.save(travelled.toList(), planned = false)
+                                            } catch (error: CancellationException) {
+                                                throw error
+                                            } catch (error: Exception) {
+                                                android.util.Log.w("ActiveGuardianScreen", "Could not archive travelled route", error)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         } catch (e: CancellationException) {
@@ -169,6 +203,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                             if (e.code() in listOf(403, 404, 410)) {
                                 rows = rows.filterNot { it.id == id }
                                 if (selectedId == id) selectedId = null
+                                routeRefresh.cancel()
                                 return@launch
                             }
                         } catch (_: Exception) {
@@ -177,6 +212,7 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                         rows = rows.map { if (it.id == id) it.copy(locationStatus = null) else it }.sortedGuardianSessions()
                         delay(5_000)
                     }
+                    routeRefresh.cancel()
                 }
             }
         }

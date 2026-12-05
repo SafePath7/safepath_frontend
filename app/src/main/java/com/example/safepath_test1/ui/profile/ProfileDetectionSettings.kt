@@ -86,6 +86,16 @@ internal fun ProfileDetectionSettings(hasLocationPermission: Boolean, onSettings
         },
     )
     WatchConnectionCard()
+    var showRiskHistory by rememberSaveable { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, AppBorder),
+    ) {
+        ProfileAction("위험 기록") { showRiskHistory = true }
+    }
+    if (showRiskHistory) GuardianRiskHistory { showRiskHistory = false }
 }
 
 private enum class WatchConnectionStatus(val label: String) {

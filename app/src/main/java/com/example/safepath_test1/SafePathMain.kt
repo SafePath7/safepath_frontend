@@ -456,11 +456,19 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                             try {
                                 val user = uid ?: error("로그인이 필요합니다.")
                                 val id = sessionId ?: error("진행 중인 세션이 없습니다.")
+                                val capturedRoute = trail.snapshot()
                                 try { backendRepository.endSession(id) } catch (e: retrofit2.HttpException) { if (e.code() != 404) throw e }
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = sessions.getString("$user.channel", null)
                                 sessions.edit().remove(user).remove("$user.channel").remove("$user.phone_voice").remove("$user.guardians_session").remove("$user.guardian_names").apply()
                                 clearJourneyGuidance()
+                                try {
+                                    com.example.safepath_test1.ui.profile.saveRiskRouteImage(context, id, capturedRoute)
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    Log.w("SafePathMain", "Could not save ended journey route image", error)
+                                }
                                 selectedTab = SafePathTab.Home.name
                                 context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                                 JourneyEndAuth.forget(context, user, id)

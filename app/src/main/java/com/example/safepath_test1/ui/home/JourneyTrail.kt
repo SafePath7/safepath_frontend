@@ -28,6 +28,8 @@ internal class JourneyTrail {
         return true
     }
 
+    fun snapshot(): List<GeoPoint> = points.toList()
+
     fun line(): String? {
         if (points.size < 2) return null
         val coordinates = JSONArray()

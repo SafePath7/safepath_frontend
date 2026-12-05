@@ -106,6 +106,7 @@ fun SafePathKakaoMapView(
     originPoint: GeoPoint? = null,
     viewerLocation: GeoPoint? = null,
     facilityRetry: Int = 0,
+    fitRouteInView: Boolean = false,
     onFacilityStatus: (com.example.safepath_test1.location.FacilityType, Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
@@ -210,8 +211,22 @@ fun SafePathKakaoMapView(
 
     AndroidView(factory = { mapView }, modifier = modifier.onSizeChanged { mapSize = it })
 
+    LaunchedEffect(kakaoMap, mapSize, fitRouteInView, routeLineGeoJson, travelledRouteGeoJson) {
+        val map = kakaoMap ?: return@LaunchedEffect
+        if (!fitRouteInView || mapSize.width <= 0 || mapSize.height <= 0) return@LaunchedEffect
+        val points = listOfNotNull(routeLineGeoJson, travelledRouteGeoJson).flatMap { parseRoutePoints(it) }
+        if (points.distinct().size < 2) return@LaunchedEffect
+        val bounds = com.kakao.vectormap.LatLngBounds(
+            LatLng.from(points.maxOf { it.latitude }, points.maxOf { it.longitude }),
+            LatLng.from(points.minOf { it.latitude }, points.minOf { it.longitude }),
+        )
+        map.moveCamera(CameraUpdateFactory.fitMapPoints(bounds, 40))
+        hasCentered = true
+    }
+
     LaunchedEffect(kakaoMap, currentLocation, recenterToken, followPosition) {
         val map = kakaoMap ?: return@LaunchedEffect
+        if (fitRouteInView && (routeLineGeoJson != null || travelledRouteGeoJson != null)) return@LaunchedEffect
         val location = currentLocation ?: return@LaunchedEffect
         val recenterRequested = recenterToken != lastRecenterToken
         if (recenterRequested) browsingMap = false
