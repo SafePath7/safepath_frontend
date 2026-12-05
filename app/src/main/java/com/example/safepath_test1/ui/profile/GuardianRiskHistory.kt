@@ -26,6 +26,7 @@ import com.example.safepath_test1.api.RiskMedia
 import com.example.safepath_test1.api.accountErrorMessage
 import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.ui.guardian.GuardianRouteArchive
+import com.example.safepath_test1.ui.guardian.SelectedGuardianSessions
 import com.example.safepath_test1.ui.guardian.archivedRouteLine
 import com.example.safepath_test1.ui.map.SafePathKakaoMapView
 import com.google.firebase.auth.FirebaseAuth
@@ -33,13 +34,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
 private const val RiskHistoryPageSize = 6
 
-private data class RiskHistoryPerson(val userId: Long, val name: String, val registrationId: Long? = null)
+private data class RiskHistoryPerson(val userId: Long, val name: String, val registrationId: Long)
 
 @Composable
 internal fun GuardianRiskHistory(onClose: () -> Unit) {
@@ -57,21 +60,29 @@ internal fun GuardianRiskHistory(onClose: () -> Unit) {
     LaunchedEffect(uid, person, refresh) {
         if (uid == null) return@LaunchedEffect
         val target = person
+        val selectedSessions = SelectedGuardianSessions(context, uid)
         try {
             if (target == null) {
                 val owner = AccountRepository(context).profile()
-                val protectedPeople = backend.guardians().filter {
+                people = backend.guardians().filter {
                     it.guardianId == owner.userId && it.status == "ACCEPTED" && it.canViewStatus && it.canViewLocation
-                }.distinctBy { it.userId }.sortedBy { it.userName }
-                people = listOf(RiskHistoryPerson(owner.userId, owner.name)) +
-                    protectedPeople.map { RiskHistoryPerson(it.userId, it.userName, it.id) }
+                }.distinctBy { it.userId }.sortedBy { it.userName }.mapNotNull { registration ->
+                    backend.activeSession(registration.userId)?.let { session ->
+                        selectedSessions.record(registration.userId, session.id)
+                    }
+                    if (selectedSessions.sessionsFor(registration.userId).isEmpty()) null
+                    else RiskHistoryPerson(registration.userId, registration.userName, registration.id)
+                }
             } else {
                 while (true) {
-                    if (target.registrationId != null) {
-                        check(backend.checkPermission(target.registrationId, "STATUS").allowed) { "위험 기록을 볼 권한이 없습니다." }
+                    check(backend.checkPermission(target.registrationId, "STATUS").allowed &&
+                        backend.checkPermission(target.registrationId, "LOCATION").allowed) {
+                        "위험 기록을 볼 권한이 없습니다."
                     }
+                    val allowedSessions = selectedSessions.sessionsFor(target.userId)
                     events = backend.riskEvents(target.userId).filter {
-                        it.userId == target.userId && it.status in setOf("CONFIRMED", "RESOLVED")
+                        it.userId == target.userId && it.sessionId in allowedSessions &&
+                            (it.status == "CONFIRMED" || it.status == "RESOLVED")
                     }.sortedByDescending { it.detectedAt }
                     page = page.coerceAtMost((events.orEmpty().size - 1).coerceAtLeast(0) / RiskHistoryPageSize)
                     error = null
@@ -100,7 +111,7 @@ internal fun GuardianRiskHistory(onClose: () -> Unit) {
         text = {
             when {
                 error != null -> Text(error.orEmpty())
-                selected != null -> RiskHistoryDetail(backend, selected, refresh, person?.registrationId != null)
+                selected != null -> RiskHistoryDetail(backend, selected, refresh, guardianView = true)
                 person != null -> {
                     val records = events
                     when {
@@ -164,12 +175,31 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
     var playing by remember(event.id) { mutableStateOf<RiskMedia?>(null) }
     var playError by remember(event.id) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(event.id, refresh) {
+    var mediaError by remember(uid, event.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(uid, event.id, refresh) {
+        if (uid == null) return@LaunchedEffect
+        while (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+            try {
+                media = backend.riskMedia(event.id)
+                mediaError = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if ((failure as? retrofit2.HttpException)?.code() in listOf(401, 403, 404)) {
+                    media = emptyList()
+                    playing = null
+                }
+                mediaError = accountErrorMessage(failure)
+            }
+            delay(3_000)
+        }
+    }
+
+    LaunchedEffect(uid, event.id, refresh) {
         error = null
         loadingRoute = true
         try {
-            val attachments = backend.riskMedia(event.id)
-            media = attachments
+            val attachments = snapshotFlow { media }.filterNotNull().first()
             if (guardianView && uid != null) {
                 val archive = GuardianRouteArchive(context, uid, event.sessionId)
                 plannedPoints = archive.read(planned = true)
@@ -250,17 +280,22 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
     }
 
     val routeImage = savedRoute ?: remember(points) { points.takeIf { it.isNotEmpty() }?.let(::riskRouteImage) }
-    val audio = media.orEmpty().filter {
-        it.mediaType.equals("audio", ignoreCase = true) &&
-            it.fileName?.endsWith("_full.wav", ignoreCase = true) == true
-    }.sortedBy { it.uploadedAt }
+    val recordingName = Regex("^event_${event.id}_rec_([0-9]+)\\.wav$", RegexOption.IGNORE_CASE)
+    val audio = media.orEmpty().filter { clip ->
+        clip.mediaType.equals("audio", ignoreCase = true) &&
+            (clip.fileName?.endsWith("_full.wav", ignoreCase = true) == true ||
+                clip.fileName?.let { recordingName.matches(it) } == true)
+    }.sortedWith(compareBy<RiskMedia> {
+        if (it.fileName?.endsWith("_full.wav", ignoreCase = true) == true) 0L
+        else it.fileName?.let { name -> recordingName.matchEntire(name)?.groupValues?.get(1)?.toLongOrNull() } ?: Long.MAX_VALUE
+    }.thenBy { it.uploadedAt })
     Column(
         Modifier.heightIn(max = 410.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(formatRiskTimeInKorea(event.detectedAt))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (media == null && error == null) CircularProgressIndicator()
+        if (media == null && mediaError == null) CircularProgressIndicator()
         Text("당시 위치와 이동 경로", style = MaterialTheme.typography.titleSmall)
         if (plannedPoints.isNotEmpty() || travelledPoints.isNotEmpty()) {
             val actual = travelledPoints.ifEmpty { points }
@@ -293,7 +328,8 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
             Text("표시할 위치 기록이 없습니다.")
         }
         Text("당시 음성", style = MaterialTheme.typography.titleSmall)
-        if (media != null && audio.isEmpty()) Text("전체 녹음이 아직 등록되지 않았습니다.")
+        mediaError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (media != null && mediaError == null && audio.isEmpty()) Text("녹음이 아직 등록되지 않았습니다.")
         playError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (audio.isNotEmpty()) {
             LazyColumn(Modifier.weight(1f, fill = false)) {

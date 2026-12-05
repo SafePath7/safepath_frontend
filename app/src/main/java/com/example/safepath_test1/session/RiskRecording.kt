@@ -20,18 +20,25 @@ internal fun confirmedRecordingEvent(context: Context, uid: String, sessionId: S
         it.uid == uid && it.sessionId == sessionId && isCurrentRecordingSession(context, uid, sessionId)
     }?.eventId
 
+internal fun noteConfirmedRecordingEvent(context: Context, uid: String, sessionId: String, eventId: Long) {
+    if (isCurrentRecordingSession(context, uid, sessionId)) {
+        recording.value = RiskRecording(uid, sessionId, eventId)
+    }
+}
+
 internal suspend fun monitorRiskRecording(context: Context, uid: String, sessionId: String) {
     val repository = BackendRepository(context)
     try {
         while (isCurrentRecordingSession(context, uid, sessionId)) {
             try {
+                val beforeRequest = recording.value
                 val confirmed = repository.riskEvents(sessionId = sessionId).filter {
                     it.sessionId == sessionId && it.status == "CONFIRMED"
                 }
                 if (!isCurrentRecordingSession(context, uid, sessionId)) break
                 val previous = confirmedRecordingEvent(context, uid, sessionId)
                 val event = confirmed.firstOrNull { it.id == previous } ?: confirmed.maxByOrNull { it.id }
-                recording.value = event?.let { RiskRecording(uid, sessionId, it.id) }
+                recording.compareAndSet(beforeRequest, event?.let { RiskRecording(uid, sessionId, it.id) })
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

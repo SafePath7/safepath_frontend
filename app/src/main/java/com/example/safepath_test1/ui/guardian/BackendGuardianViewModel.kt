@@ -207,11 +207,8 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
     }
     fun updatePermissions(id: Long, value: GuardianPermissions) = perform { uid -> backend.permissions(id, value); load(uid) }
     fun suspendGuardian(id: Long) = perform { uid -> backend.suspendGuardian(id); load(uid) }
-    fun loadEvents(userId: Long? = null, registrationId: Long? = null) = perform { uid ->
-        if (registrationId != null) {
-            check(backend.checkPermission(registrationId, "STATUS").allowed) { "위험 기록을 볼 권한이 없습니다." }
-        }
-        val events = backend.riskEvents(userId)
+    fun loadEvents() = perform { uid ->
+        val events = backend.riskEvents()
         check(auth.currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
         mutableState.update { it.copy(events = events) }
     }

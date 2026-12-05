@@ -72,6 +72,8 @@ fun ActiveGuardianScreen(viewerLocation: GeoPoint? = null, modifier: Modifier = 
                 session?.let { ActiveGuardianSession(it.id, registration.userId, registration.userName, it.startedAt, registration.canViewStatus) }
             }
             check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+            val selectedSessions = SelectedGuardianSessions(context, uid)
+            active.forEach { selectedSessions.record(it.userId, it.id) }
             target?.let { alert ->
                 val sender = registrations.firstOrNull { it.userId == alert.userId }
                 selectedId = when {

@@ -30,7 +30,10 @@ class WearRiskRelayService : WearableListenerService() {
                 try {
                     val event = repo.riskEvent(id)
                     if (event.sessionId == session && event.status == "PENDING" && FirebaseAuth.getInstance().currentUser?.uid == uid) {
-                        repo.updateRiskEventStatus(id, status)
+                        val updated = repo.updateRiskEventStatus(id, status)
+                        if (updated.status == "CONFIRMED") {
+                            com.example.safepath_test1.session.noteConfirmedRecordingEvent(applicationContext, uid, session, id)
+                        }
                         Log.i(TAG, "Risk answer delivered eventId=$id status=$status")
                     } else {
                         // 다른 세션의 이벤트이거나 이미 처리된 이벤트면 보내지 않는다.

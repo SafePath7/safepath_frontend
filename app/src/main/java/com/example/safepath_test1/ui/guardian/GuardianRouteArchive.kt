@@ -50,3 +50,19 @@ internal fun archivedRouteLine(points: List<GeoPoint>): String? {
     points.forEach { coordinates.put(JSONArray().put(it.longitude).put(it.latitude)) }
     return JSONObject().put("type", "LineString").put("coordinates", coordinates).toString()
 }
+
+internal class SelectedGuardianSessions(context: Context, uid: String) {
+    private val preferences = context.getSharedPreferences(
+        "selected_guardian_sessions_${android.net.Uri.encode(uid)}", Context.MODE_PRIVATE,
+    )
+
+    fun sessionsFor(userId: Long): Set<String> =
+        preferences.getStringSet(userId.toString(), null).orEmpty().toSet()
+
+    fun record(userId: Long, sessionId: String) {
+        val sessions = sessionsFor(userId)
+        if (sessionId !in sessions) {
+            preferences.edit().putStringSet(userId.toString(), sessions + sessionId).apply()
+        }
+    }
+}

@@ -115,7 +115,6 @@ fun BackendGuardianScreen(modifier: Modifier = Modifier, onBack: () -> Unit = {}
                                 TextButton(enabled = !busy, onClick = { viewModel.respond(row.id, "reject") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("거절") }
                             }
                             if (owner && row.status == "ACCEPTED") TextButton(enabled = !busy, onClick = { editing = row }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("열람 권한") }
-                            if (!owner && row.status == "ACCEPTED" && row.canViewStatus) TextButton(enabled = !busy, onClick = { viewModel.loadEvents(row.userId, row.id) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("위험 기록") }
                             TextButton(enabled = !busy, onClick = { viewModel.respond(row.id, "revoke") }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (row.status == "PENDING") "요청 취소" else "관계 해제", color = TextMuted) }
                         }
                         if (state.isAdmin) TextButton(enabled = !busy, onClick = { suspendRegistration = row.id }, modifier = Modifier.padding(start = 58.dp)) { Text("관리자: 관계 중지") }

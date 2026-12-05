@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.safepath_test1.session.JourneyEndAuth
 import com.example.safepath_test1.session.deviationQuestion
+import com.example.safepath_test1.session.noteConfirmedRecordingEvent
 import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.model.PlaceSelection
 import com.example.safepath_test1.ui.SafePathTab
@@ -302,6 +303,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                         event.status
                     }
                     answeredStatuses = answeredStatuses + (voiceEventId to updatedStatus)
+                    if (updatedStatus == "CONFIRMED") {
+                        noteConfirmedRecordingEvent(context, FirebaseAuth.getInstance().currentUser?.uid ?: return@launch, event.sessionId, voiceEventId)
+                        riskRefresh++
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -555,12 +560,46 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 )
         }
 
+        var sosEventId by rememberSaveable(uid, sessionId) { mutableStateOf<Long?>(null) }
+        var sosEventKey by rememberSaveable(uid, sessionId) { mutableStateOf<String?>(null) }
+        var sosEventTime by rememberSaveable(uid, sessionId) { mutableStateOf<String?>(null) }
         fun sendSos() {
             if (sosPending || sosBlocked) return
             showSosConfirmation = false
             sosPending = true
+            val activeSession = sessionId
+            val activeUid = uid
             scope.launch {
                 try {
+                    if (activeSession != null && activeUid != null) {
+                        val key = sosEventKey ?: java.util.UUID.randomUUID().toString().also { sosEventKey = it }
+                        val timestamp = sosEventTime ?: java.text.SimpleDateFormat(
+                            "yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US,
+                        ).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }.format(java.util.Date()).also { sosEventTime = it }
+                        val eventId = sosEventId ?: backendRepository.createRiskEvent(
+                            com.example.safepath_test1.api.RiskEventRequest(
+                                sessionId = activeSession,
+                                eventType = "SOS",
+                                description = "귀가 중 사용자가 SOS를 요청했습니다.",
+                                detectedAt = timestamp,
+                                eventKey = key,
+                            ),
+                        ).id.also { sosEventId = it }
+                        val result = backendRepository.updateRiskEventStatus(eventId, "CONFIRMED")
+                        if (sessionId != activeSession || FirebaseAuth.getInstance().currentUser?.uid != activeUid) return@launch
+                        check(result.status == "CONFIRMED") { "SOS 위험 상태를 확정하지 못했습니다." }
+                        answeredStatuses = answeredStatuses + (eventId to result.status)
+                        noteConfirmedRecordingEvent(context, activeUid, activeSession, eventId)
+                        riskRefresh++
+                        sosEventId = null
+                        sosEventKey = null
+                        sosEventTime = null
+                        sosResultMessage = "SOS 위험 상황을 등록했습니다."
+                        sentSos = true
+                        return@launch
+                    }
                     val result = backendRepository.sos()
                     sentSos = result.successCount > 0
                     sosResultMessage = if (selectedGuardianNames.isNotEmpty()) {
@@ -623,7 +662,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         )
 
         if (sentSos) {
-            AlertDialog(onDismissRequest = {}, title = { Text("SOS 발송됨") },
+            AlertDialog(onDismissRequest = {}, title = { Text("SOS 요청 완료") },
                 text = { Text(sosResultMessage) },
                 confirmButton = { TextButton(onClick = { sentSos = false }) { Text("확인 및 화면 해제") } })
         }
