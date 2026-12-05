@@ -270,7 +270,10 @@ object RiskCheckKeys {
     /** 위험 이벤트 ID(String). 숫자 ID여도 문자열로 담는다. 워치는 답할 때 그대로 돌려준다. */
     const val EVENT_ID = "eventId"
 
-    /** 위험 종류(String). 값 목록이 아직 정해지지 않아 워치는 기록만 하고 해석하지 않는다. */
+    /**
+     * 위험 종류(String). AI의 risk_type 값을 그대로 담는다(AI 레포 docs/api/README.md "위험 유형" 표).
+     * 워치는 음성·소리(danger_phrase 등)와 움직임(fall 등) 두 갈래로 묶어 확인 질문에 원인을 보여 준다.
+     */
     const val RISK_TYPE = "riskType"
 
     /** 폰이 질문을 보낸 시각(Long, Unix epoch 밀리초). 같은 질문을 다시 보내도 걸러지지 않게 매번 담는다. */

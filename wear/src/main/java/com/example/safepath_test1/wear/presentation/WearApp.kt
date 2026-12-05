@@ -102,6 +102,7 @@ fun WearApp() {
                     CheckInScreen(
                         remainingMs = state.checkInRemainingMs,
                         totalMs = CHECK_IN_COUNTDOWN_MS,
+                        cause = state.alert.riskCause,
                         onOkay = {
                             answerRiskCheck(RiskAnswers.SAFE)
                             state.dismissAlert()

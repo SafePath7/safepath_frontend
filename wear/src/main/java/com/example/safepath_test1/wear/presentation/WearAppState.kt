@@ -108,7 +108,7 @@ internal class WearAppState {
 
     /** 폰의 위험 확인 질문. 띄울 수 있는 질문이면 확인 질문을 시작하고 true를 돌려준다(띄우지 않는 경우는 AlertState 참고). */
     fun onRiskCheck(check: RiskCheck, now: Long = System.currentTimeMillis()): Boolean {
-        val next = alert.receiveRiskCheck(check.eventId, check.requestedAt, now)
+        val next = alert.receiveRiskCheck(check.eventId, check.requestedAt, now, check.riskType)
         if (next == alert) return false
         checkInRemainingMs = CHECK_IN_COUNTDOWN_MS
         alert = next
