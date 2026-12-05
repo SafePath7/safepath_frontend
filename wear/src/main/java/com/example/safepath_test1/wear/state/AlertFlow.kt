@@ -20,10 +20,20 @@ internal const val SOS_ACK_TIMEOUT_MS = 10_000L
  */
 internal const val RISK_CHECK_MAX_AGE_MS = CHECK_IN_COUNTDOWN_MS + RELEASE_CLOCK_SKEW_MS
 
-/** 위험 감지 흐름: 평소(길안내) → 확인 질문(UI-W3) → 보호자 알림(UI-W4). */
+/**
+ * 폰이 연 SOS 확인 창(SOS_CONFIRM의 OPEN)을 띄워도 되는 최대 나이(ms).
+ * 연결이 끊겼다가 늦게 온 값이나 앱을 켤 때 남아 있던 옛 값으로 확인 화면을 띄우지 않기 위해서다.
+ */
+internal const val SOS_CONFIRM_MAX_AGE_MS = 60_000L
+
+/**
+ * 위험 감지 흐름: 평소(길안내) → 확인 질문(UI-W3) → 보호자 알림(UI-W4).
+ * SOS 버튼은 폰 SOS와 같이 확인([SosConfirm])을 거쳐 보호자 알림으로 간다.
+ */
 internal enum class AlertStage {
     None,
     CheckIn,
+    SosConfirm,
     Alerted,
 }
 
@@ -60,6 +70,13 @@ internal data class AlertState(
     val riskEventId: String? = null,
     /** 마지막으로 띄운 위험 이벤트. 같은 질문이 두 번 와도(리스너와 기존 값 읽기) 다시 띄우지 않게 기억한다. */
     val lastRiskEventId: String? = null,
+    /**
+     * 지금(또는 마지막) SOS 확인 창의 ID. 폰과 같은 확인 창인지 맞추는 데 쓰고, 0이면 아직 없음.
+     * 닫힌 뒤에도 남겨 두어 같은 확인 창이 다시 와도 또 띄우지 않는다.
+     */
+    val sosRequestId: Long = 0L,
+    /** SOS 확인 화면에 "보내지 못했어요"를 보여 줄지. 폰의 서버 발송이 실패해 다시 물을 때 켜진다. */
+    val sosFailed: Boolean = false,
 ) {
     /** 확인 질문을 시작한다. 방패 길게 누르기(테스트용)로 호출된다. 폰의 질문은 [receiveRiskCheck]로 들어온다. */
     fun startCheckIn(now: Long): AlertState =
@@ -149,6 +166,60 @@ internal data class AlertState(
             this
         }
 
+    /**
+     * SOS 확인 창 [requestId]를 띄운다. 워치 SOS 버튼(워치가 연 창)과 폰의 OPEN(폰이 연 창) 모두 이 함수로 들어온다.
+     * 평소 상태가 아니거나 이미 띄운 확인 창이면 그대로 둔다.
+     */
+    fun openSosConfirm(requestId: Long): AlertState =
+        if (stage == AlertStage.None && requestId > 0L && requestId != sosRequestId) {
+            copy(
+                stage = AlertStage.SosConfirm,
+                sosRequestId = requestId,
+                sosFailed = false,
+                riskEventId = null,
+            )
+        } else {
+            this
+        }
+
+    /** 확인 창 [requestId]가 보내지 않고 닫혔다(워치나 폰에서 취소). 다른 확인 창의 신호면 무시한다. */
+    fun closeSosConfirm(requestId: Long): AlertState =
+        if (stage == AlertStage.SosConfirm && requestId == sosRequestId) {
+            copy(stage = AlertStage.None, sosFailed = false)
+        } else {
+            this
+        }
+
+    /** 워치에서 "SOS 전송"을 눌렀다. 폰의 결과(SENT/FAILED)를 기다리는 위험상황 화면으로 간다. */
+    fun sendSos(now: Long): AlertState =
+        if (stage == AlertStage.SosConfirm) {
+            copy(
+                stage = AlertStage.Alerted,
+                helpRequestedAt = now,
+                delivery = SosDelivery.Sending,
+                sosFailed = false,
+            )
+        } else {
+            this
+        }
+
+    /**
+     * 폰이 확인 창 [requestId]의 서버 발송 결과를 보냈다. 성공이면 "보호자에게 알렸어요"로,
+     * 실패면 확인 화면으로 돌아가 다시 보낼 수 있게 한다. 다른 확인 창의 결과는 무시한다.
+     */
+    fun sosResult(requestId: Long, sent: Boolean, now: Long): AlertState {
+        if (requestId <= 0L || requestId != sosRequestId) return this
+        if (stage != AlertStage.SosConfirm && stage != AlertStage.Alerted) return this
+        if (!sent) return copy(stage = AlertStage.SosConfirm, sosFailed = true)
+        val requestedAt = if (stage == AlertStage.Alerted) helpRequestedAt else now
+        return copy(
+            stage = AlertStage.Alerted,
+            helpRequestedAt = requestedAt,
+            delivery = SosDelivery.Delivered,
+            sosFailed = false,
+        )
+    }
+
     /** 확인 질문의 남은 시간(ms). 0 이하면 시간이 다 된 것이다. */
     fun checkInRemainingMs(now: Long): Long = CHECK_IN_COUNTDOWN_MS - (now - checkInStartedAt)
 }
@@ -163,6 +234,13 @@ internal fun shouldReleaseAlert(releaseSignalAt: Long, alertRequestedAt: Long): 
  */
 internal fun isRiskCheckFresh(requestedAt: Long, now: Long): Boolean =
     requestedAt > 0L && now - requestedAt <= RISK_CHECK_MAX_AGE_MS
+
+/**
+ * 시각이 [updatedAt]인 폰의 SOS 확인 창을 지금([now]) 띄워도 되는지. 시각이 없거나 [SOS_CONFIRM_MAX_AGE_MS]보다
+ * 오래됐으면 띄우지 않는다.
+ */
+internal fun isSosConfirmFresh(updatedAt: Long, now: Long): Boolean =
+    updatedAt > 0L && now - updatedAt <= SOS_CONFIRM_MAX_AGE_MS
 
 /** 폰에 보낼 위험 확인 질문의 응답. [answer]는 RiskAnswers의 값이다. */
 internal data class RiskAnswer(

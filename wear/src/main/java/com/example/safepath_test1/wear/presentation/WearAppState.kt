@@ -8,6 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.safepath_test1.wear.comm.MapImage
 import com.example.safepath_test1.wear.comm.RiskCheck
+import com.example.safepath_test1.wear.comm.SosConfirm
+import com.example.safepath_test1.wear.comm.SosConfirmStates
 import com.example.safepath_test1.wear.comm.StatusUpdate
 import com.example.safepath_test1.wear.state.AlertState
 import com.example.safepath_test1.wear.state.CHECK_IN_COUNTDOWN_MS
@@ -37,6 +39,10 @@ internal class WearAppState {
         private set
 
     var alert: AlertState by mutableStateOf(AlertState())
+        private set
+
+    /** 폰의 SOS 버튼이 막혀 있는지. 이번 귀가에서 위험이 확정되면 워치 SOS 버튼도 같이 막는다. */
+    var sosBlocked: Boolean by mutableStateOf(false)
         private set
 
     /** 확인 질문 화면이 보여 줄 남은 시간(ms). */
@@ -118,6 +124,36 @@ internal class WearAppState {
     /** 보낸 지 오래됐는데 답장이 없으면 아직 전달되지 않은 것으로 바꾼다. */
     fun checkSosAckOverdue(now: Long = System.currentTimeMillis()) {
         alert = alert.ackOverdue(now)
+    }
+
+    // ---- SOS 확인 (폰 SOS 확인 창과 같은 흐름) ----
+
+    /** SOS 확인 화면을 띄운다. 워치 SOS 버튼은 여기에 새 [requestId]를 넣고 폰에도 열기를 요청한다. */
+    fun openSosConfirm(requestId: Long) {
+        alert = alert.openSosConfirm(requestId)
+    }
+
+    /** 확인 화면을 보내지 않고 닫는다(워치에서 취소). */
+    fun closeSosConfirm(requestId: Long) {
+        alert = alert.closeSosConfirm(requestId)
+    }
+
+    /** 워치에서 "SOS 전송"을 눌렀다. 폰의 발송 결과를 기다린다. */
+    fun sendSos(now: Long) {
+        alert = alert.sendSos(now)
+    }
+
+    /** 폰이 보낸 SOS 확인 창의 상태. 열림·닫힘·발송됨·실패를 워치 화면에 맞춘다. */
+    fun onSosConfirm(confirm: SosConfirm, now: Long = System.currentTimeMillis()) {
+        sosBlocked = confirm.blocked
+        alert =
+            when (confirm.state) {
+                SosConfirmStates.OPEN -> alert.openSosConfirm(confirm.requestId)
+                SosConfirmStates.CLOSED -> alert.closeSosConfirm(confirm.requestId)
+                SosConfirmStates.SENT -> alert.sosResult(confirm.requestId, true, now)
+                SosConfirmStates.FAILED -> alert.sosResult(confirm.requestId, false, now)
+                else -> alert
+            }
     }
 
     /** 폰의 해제 신호가 이 위험상황의 것이면 평소 화면으로 돌아간다. */

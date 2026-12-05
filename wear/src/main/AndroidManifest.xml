@@ -53,6 +53,18 @@
         />
             </intent-filter>
         </service>
+
+        <!-- pathPrefix는 wear-contract의 DataLayerPaths.SOS_CONFIRM과 같아야 한다(XML에서는 상수를 못 쓴다). -->
+        <service android:name=".launch.WatchSosConfirmListenerService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+          android:scheme="wear"
+          android:host="*"
+          android:pathPrefix="/safepath/confirm_sos"
+        />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

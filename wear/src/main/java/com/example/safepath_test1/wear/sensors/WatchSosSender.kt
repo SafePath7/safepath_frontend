@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.safepath_test1.wear.comm.DataLayerPaths
 import com.example.safepath_test1.wear.comm.SosKeys
+import com.example.safepath_test1.wear.comm.SosRequestKeys
 import com.google.android.gms.wearable.Wearable
 
 private const val TAG = "WatchSosSender"
@@ -30,6 +31,24 @@ object WatchSosSender {
             successMessage = "SOS sent to phone",
         ) {
             putLong(SosKeys.TRIGGERED_AT, triggeredAt)
+        }
+    }
+
+    /**
+     * 폰에 SOS 확인 요청([action]: SosRequestActions의 값)을 보낸다. 폰은 자기 SOS 확인 창과 같은 흐름으로 처리하고,
+     * 서버 발송은 폰이 한다. [requestId]는 확인 창을 연 시각이고, 전송·취소는 그 값을 그대로 담는다.
+     */
+    fun sendRequest(context: Context, action: String, requestId: Long) {
+        DataLayerSender.putUrgent(
+            context = context,
+            path = DataLayerPaths.SOS_REQUEST,
+            tag = TAG,
+            failureMessage = "Failed to send SOS request $action to phone",
+            successMessage = "SOS request $action sent to phone requestId=$requestId",
+        ) {
+            putString(SosRequestKeys.ACTION, action)
+            putLong(SosRequestKeys.REQUEST_ID, requestId)
+            putLong(SosRequestKeys.REQUESTED_AT, System.currentTimeMillis())
         }
     }
 
