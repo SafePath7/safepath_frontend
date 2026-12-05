@@ -97,7 +97,7 @@ interface BackendApi {
     @GET("api/guardian/monitoring/sessions/users/{userId}/active") suspend fun activeSession(@Header("Authorization") auth: String, @Path("userId") userId: Long): retrofit2.Response<BackendSession>
     @GET("api/guardian/monitoring/sessions/{id}/channel") suspend fun monitoringChannel(@Header("Authorization") auth: String, @Path("id") id: String): MonitoringChannel
     @GET("api/guardian/monitoring/sessions/{id}/route") suspend fun monitoringRoute(@Header("Authorization") auth: String, @Path("id") id: String): retrofit2.Response<SelectedRouteBody>
-    @GET("api/risk-events") suspend fun riskEvents(@Header("Authorization") auth: String, @Query("userId") userId: Long? = null): List<RiskEventDetail>
+    @GET("api/risk-events") suspend fun riskEvents(@Header("Authorization") auth: String, @Query("userId") userId: Long? = null, @Query("sessionId") sessionId: String? = null): List<RiskEventDetail>
     @GET("api/risk-events/{id}") suspend fun riskEvent(@Header("Authorization") auth: String, @Path("id") id: Long): RiskEventDetail
     @POST("api/risk-events") suspend fun createRiskEvent(@Header("Authorization") auth: String, @Body body: RiskEventRequest): RiskEventResult
     @PATCH("api/risk-events/{id}/status") suspend fun updateRiskEventStatus(@Header("Authorization") auth: String, @Path("id") id: Long, @Body body: RiskEventStatusRequest): RiskEventResult
@@ -140,7 +140,8 @@ class BackendRepository(context: Context) {
         if (!response.isSuccessful) throw HttpException(response)
         response.body()
     }
-    suspend fun riskEvents(userId: Long? = null) = backend.request { api.riskEvents(it, userId) }
+    suspend fun riskEvents(userId: Long? = null, sessionId: String? = null) =
+        backend.request { api.riskEvents(it, userId, sessionId) }
     suspend fun riskEvent(id: Long) = backend.request { api.riskEvent(it, id) }
     suspend fun createRiskEvent(value: RiskEventRequest) = backend.request { api.createRiskEvent(it, value) }
     suspend fun updateRiskEventStatus(id: Long, status: String) = backend.request { api.updateRiskEventStatus(it, id, RiskEventStatusRequest(status)) }

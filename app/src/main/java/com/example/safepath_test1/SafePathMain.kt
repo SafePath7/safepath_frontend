@@ -21,6 +21,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,6 +69,8 @@ import com.example.safepath_test1.wear.WatchAlertState
 import com.example.safepath_test1.wear.WearMessenger
 import com.example.safepath_test1.wear.authenticateRelease
 import com.example.safepath_test1.wear.cancelSosNotification
+import com.example.safepath_test1.wear.serverRiskStatus
+import com.example.safepath_test1.api.RiskEventDetail
 import com.google.firebase.auth.FirebaseAuth
 import com.example.safepath_test1.api.AccountRepository
 import com.example.safepath_test1.api.accountErrorMessage
@@ -159,11 +167,20 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     var journeyPending by remember(uid) { mutableStateOf(sessionId != null) }
     val journeyActive = sessionId != null
     val phoneVoice by com.example.safepath_test1.session.phoneVoiceState.collectAsState()
-    var pendingRiskSession by remember(sessionId) { mutableStateOf<String?>(null) }
-    var confirmedRiskSession by remember(sessionId) { mutableStateOf<String?>(null) }
-    val sosBlocked = journeyActive && (watchAlertAt != null ||
-        (confirmedRiskSession != null && confirmedRiskSession == sessionId))
-    LaunchedEffect(uid, sessionId) {
+    val activeVoice = phoneVoice?.takeIf { it.uid == uid && it.sessionId == sessionId }
+    val voiceEventId = activeVoice?.riskEventId
+    var riskEvents by remember(uid, sessionId) { mutableStateOf(emptyList<RiskEventDetail>()) }
+    var answeredStatuses by remember(uid, sessionId) { mutableStateOf(emptyMap<Long, String>()) }
+    fun statusOf(event: RiskEventDetail) = answeredStatuses[event.id] ?: event.status
+    val voiceEventStatus = voiceEventId?.let { id ->
+        answeredStatuses[id] ?: riskEvents.firstOrNull { it.id == id }?.status
+    }
+    val confirmedRisk = riskEvents.any { statusOf(it) == "CONFIRMED" } ||
+        answeredStatuses.containsValue("CONFIRMED")
+    val checkVoiceRisk = voiceEventId != null && (voiceEventStatus == null || voiceEventStatus == "PENDING")
+    val pendingRisk = checkVoiceRisk || riskEvents.any { statusOf(it) == "PENDING" }
+    val sosBlocked = journeyActive && (watchAlertAt != null || confirmedRisk)
+    LaunchedEffect(uid, sessionId, voiceEventId) {
         val activeSession = sessionId ?: return@LaunchedEffect
         val activeUid = uid ?: return@LaunchedEffect
         var accountId: Long? = null
@@ -173,19 +190,72 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 val events = backendRepository.riskEvents(userId).filter {
                     it.userId == userId && it.sessionId == activeSession
                 }
-                val confirmed = events.any { it.status == "CONFIRMED" }
-                val pending = events.any { it.status == "PENDING" }
-                if (sessionId == activeSession && FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
-                    confirmedRiskSession = activeSession.takeIf { confirmed }
-                    pendingRiskSession = activeSession.takeIf { pending }
+                if (FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
+                    riskEvents = events
+                    answeredStatuses = answeredStatuses.filterKeys { id -> events.none { it.id == id && it.status != "PENDING" } }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 Log.w("SafePathMain", "Could not refresh journey risk status", error)
             }
-            kotlinx.coroutines.delay(5_000)
+            delay(5_000)
         }
+    }
+
+    if (voiceEventId != null && checkVoiceRisk && !confirmedRisk) {
+        var submitting by remember(voiceEventId) { mutableStateOf(false) }
+        var answerError by remember(voiceEventId) { mutableStateOf<String?>(null) }
+        fun answer(answer: String) {
+            val status = serverRiskStatus(answer) ?: return
+            if (submitting) return
+            submitting = true
+            answerError = null
+            scope.launch {
+                try {
+                    val event = backendRepository.riskEvent(voiceEventId)
+                    if (event.sessionId != sessionId || FirebaseAuth.getInstance().currentUser?.uid != uid) return@launch
+                    val updatedStatus = if (event.status == "PENDING") {
+                        backendRepository.updateRiskEventStatus(voiceEventId, status).status
+                    } else {
+                        event.status
+                    }
+                    answeredStatuses = answeredStatuses + (voiceEventId to updatedStatus)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    answerError = "응답을 저장하지 못했습니다. 다시 시도해 주세요."
+                    Log.w("SafePathMain", "Could not save phone risk answer", error)
+                } finally {
+                    submitting = false
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("괜찮으신가요?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("휴대전화에서 위험이 의심되는 소리를 감지했어요. 지금 상태를 알려 주세요.")
+                    answerError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { answer("HELP") },
+                        enabled = !submitting,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    ) { Text(if (submitting) "응답 보내는 중…" else "도움이 필요해요") }
+                    OutlinedButton(
+                        onClick = { answer("SAFE") },
+                        enabled = !submitting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("괜찮아요") }
+                }
+            },
+        )
     }
 
     val incomingInvite by com.example.safepath_test1.friends.GuardianInviteLink.code.collectAsState()
@@ -286,10 +356,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     sessionRoute = sessionRoute,
                     travelledLine = travelledLine,
                     safetyStatus = when {
-                        confirmedRiskSession == sessionId && sessionId != null -> "EMERGENCY"
-                        pendingRiskSession == sessionId && sessionId != null -> "RISK_SUSPECTED"
-                        phoneVoice?.uid == uid && phoneVoice?.sessionId == sessionId && sessionId != null -> phoneVoice?.status
-                        else -> null
+                        confirmedRisk -> "EMERGENCY"
+                        pendingRisk -> "RISK_SUSPECTED"
+                        activeVoice?.status == "RISK_SUSPECTED" -> "SAFE"
+                        else -> activeVoice?.status
                     },
                     onJourneyStart = { route, _, destinationName, selectedRegistrations, _, _, _, _, routeType, phoneVoiceEnabled ->
                         if (journeyPending || sessionId != null) {

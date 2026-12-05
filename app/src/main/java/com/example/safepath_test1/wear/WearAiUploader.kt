@@ -6,7 +6,7 @@ import android.util.Log
 import com.example.safepath_test1.api.AiAnalyzeRequest
 import com.example.safepath_test1.api.AiLocation
 import com.example.safepath_test1.api.AiRepository
-import com.example.safepath_test1.session.DetectionSettingsStore
+import com.example.safepath_test1.session.WatchDetectionSettings
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,16 +72,15 @@ internal object WearAiUploader {
     private suspend fun upload(window: VoiceWindow) {
         val context = window.context
         val sessionId = activeSessionId(context) ?: return skip("no active backend session")
-        val settings = DetectionSettingsStore(context).read()
-        if (!settings.voice && !settings.sound && !settings.motion) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        if (!WatchDetectionSettings(context, uid).enabled) {
             return skip("detection is off in profile settings")
         }
         if (System.currentTimeMillis() - window.receivedAt > WINDOW_MAX_AGE_MS) {
             return skip("voice window is older than ${WINDOW_MAX_AGE_MS}ms")
         }
         lastSkipReason = null
-        val motion =
-            if (settings.motion) recentMotion.window(endAt = window.capturedAt) else emptyList()
+        val motion = recentMotion.window(endAt = window.capturedAt)
         // 샘플이 없으면 필드를 빼야 한다(AI 명세).
         val motionJson =
             if (motion.isEmpty()) null else aiMotionJson(motion, AI_MOTION_SOURCE_WATCH)
