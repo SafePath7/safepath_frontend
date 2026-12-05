@@ -531,7 +531,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 onDismissRequest = { if (!sosPending) showSosConfirmation = false },
                 title = { Text("보호자에게 SOS를 보낼까요?") },
                 text = {
-                    Text("수락된 보호자에게 서버 알림을 요청합니다. 현재 서버 알림에는 위치가 포함되지 않으며 자동 신고는 되지 않습니다.")
+                    Text("이번 귀가에 선택한 보호자에게 SOS 알림을 보냅니다. 자동 신고는 되지 않습니다.")
                 },
                 confirmButton = {
                     Button(
