@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.Text
+import com.example.safepath_test1.wear.state.RiskCause
 import com.example.safepath_test1.wear.state.SosDelivery
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -184,12 +185,13 @@ internal fun MovingStatusPage(onShieldLongPress: () -> Unit) {
 
 /**
  * W-02 확인 질문. 남은 시간만큼 주황 링이 줄어들고, 0이 되면 [onHelp]과 같은 처리를 한다(호출 측).
- * 감지 내용은 AI 서버 연동 전이라 일반 문구로 둔다.
+ * 제목 아래에는 위험 원인([cause])을 보여 준다. 원인을 모르면 일반 문구를 쓴다.
  */
 @Composable
 internal fun CheckInScreen(
     remainingMs: Long,
     totalMs: Long,
+    cause: RiskCause?,
     onOkay: () -> Unit,
     onHelp: () -> Unit,
 ) {
@@ -223,7 +225,7 @@ internal fun CheckInScreen(
                 maxLines = 1,
             )
             Text(
-                text = "위험 상황이 감지됐어요",
+                text = checkInCauseText(cause),
                 color = WatchColors.TextSub,
                 fontSize = s.sp(13),
                 textAlign = TextAlign.Center,
@@ -397,3 +399,11 @@ internal fun GuardianAlertedScreen(
         }
     }
 }
+
+/** 확인 질문 화면의 원인 문구. 음성·소리는 "위험 음성", 움직임은 "큰 충격"으로 묶어 보여 준다. */
+private fun checkInCauseText(cause: RiskCause?): String =
+    when (cause) {
+        RiskCause.Voice -> "위험 음성이 감지됐어요"
+        RiskCause.Impact -> "큰 충격이 감지됐어요"
+        null -> "위험 상황이 감지됐어요"
+    }

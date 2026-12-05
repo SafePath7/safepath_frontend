@@ -257,4 +257,21 @@ class AlertFlowTest {
         assertFalse(isSosConfirmFresh(100_000L, 100_001L + SOS_CONFIRM_MAX_AGE_MS))
         assertFalse(isSosConfirmFresh(updatedAt = 0L, now = 100_000L))
     }
+
+    @Test
+    fun receiveRiskCheck_keepsTheCauseUntilTheQuestionCloses() {
+        val voice = AlertState().receiveRiskCheck("ev-1", 100_000L, 100_000L, riskType = "scream")
+        assertEquals(RiskCause.Voice, voice.riskCause)
+        assertNull(voice.dismiss().riskCause)
+
+        val impact = AlertState().receiveRiskCheck("ev-2", 100_000L, 100_000L, riskType = "fall")
+        assertEquals(RiskCause.Impact, impact.riskCause)
+    }
+
+    @Test
+    fun startCheckIn_hasNoCause() {
+        val fromPhone = AlertState().receiveRiskCheck("ev-1", 100_000L, 100_000L, riskType = "fall")
+        assertNull(fromPhone.dismiss().startCheckIn(200_000L).riskCause)
+        assertNull(AlertState().startCheckIn(100_000L).riskCause)
+    }
 }

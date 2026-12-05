@@ -4,7 +4,7 @@ import com.google.android.gms.wearable.DataMap
 
 /**
  * 폰이 보낸 위험 확인 질문([DataLayerPaths.RISK_CHECK]).
- * [riskType]은 값 목록이 아직 정해지지 않아 기록만 하고 화면에는 쓰지 않는다.
+ * [riskType]은 AI의 risk_type이다. 확인 질문 화면은 이것을 원인 두 갈래(state의 RiskCause)로 묶어 원인을 보여 준다.
  */
 internal data class RiskCheck(
     val eventId: String,

@@ -77,17 +77,25 @@ internal data class AlertState(
     val sosRequestId: Long = 0L,
     /** SOS 확인 화면에 "보내지 못했어요"를 보여 줄지. 폰의 서버 발송이 실패해 다시 물을 때 켜진다. */
     val sosFailed: Boolean = false,
+    /** 지금 확인 질문의 위험 원인. 테스트로 띄웠거나 폰이 모르는 종류를 보냈으면 null이다. */
+    val riskCause: RiskCause? = null,
 ) {
     /** 확인 질문을 시작한다. 방패 길게 누르기(테스트용)로 호출된다. 폰의 질문은 [receiveRiskCheck]로 들어온다. */
     fun startCheckIn(now: Long): AlertState =
-        copy(stage = AlertStage.CheckIn, checkInStartedAt = now, riskEventId = null)
+        copy(stage = AlertStage.CheckIn, checkInStartedAt = now, riskEventId = null, riskCause = null)
 
     /**
      * 폰의 위험 확인 질문(이벤트 [eventId], 질문 시각 [requestedAt])을 받아 확인 질문을 띄운다.
+     * [riskType]은 화면에 보여 줄 위험 원인([RiskCause])으로 바꿔 둔다.
      * 평소 상태가 아니거나(이미 질문 중이거나 위험상황), 이미 띄운 이벤트이거나, 오래된 질문이면 그대로 둔다.
      * 남은 시간은 질문 시각이 아니라 워치에 띄운 [now]부터 센다. 앱을 여느라 늦어져도 사용자가 답할 시간을 다 주기 위해서다.
      */
-    fun receiveRiskCheck(eventId: String, requestedAt: Long, now: Long): AlertState =
+    fun receiveRiskCheck(
+        eventId: String,
+        requestedAt: Long,
+        now: Long,
+        riskType: String = "",
+    ): AlertState =
         if (
             stage == AlertStage.None &&
                 eventId.isNotBlank() &&
@@ -99,6 +107,7 @@ internal data class AlertState(
                 checkInStartedAt = now,
                 riskEventId = eventId,
                 lastRiskEventId = eventId,
+                riskCause = riskCauseOf(riskType),
             )
         } else {
             this
@@ -114,7 +123,7 @@ internal data class AlertState(
     }
 
     /** "괜찮아요"나 해제로 평소 화면으로 돌아간다. */
-    fun dismiss(): AlertState = copy(stage = AlertStage.None, riskEventId = null)
+    fun dismiss(): AlertState = copy(stage = AlertStage.None, riskEventId = null, riskCause = null)
 
     /** 도움 요청, SOS, 확인 질문 시간 초과 중 하나로 위험상황 단계에 들어간다. */
     fun requestHelp(now: Long): AlertState =
