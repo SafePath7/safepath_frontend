@@ -68,11 +68,11 @@ internal suspend fun canUsePhoneMicrophone(context: Context): Boolean =
     try {
         withTimeoutOrNull(2_000) {
             Wearable.getNodeClient(context).connectedNodes.await().isEmpty()
-        } == true
+        } != false
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
-        false
+        true
     }
 
 private data class VoiceFrame(val sequence: Long, val capturedAt: Long, val pcm: ByteArray)

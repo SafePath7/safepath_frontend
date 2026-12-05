@@ -273,6 +273,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     val activeVoice = phoneVoice?.takeIf { it.uid == uid && it.sessionId == sessionId }
     val voiceEventId = activeVoice?.riskEventId
     var riskEvents by remember(uid, sessionId) { mutableStateOf(emptyList<RiskEventDetail>()) }
+    var riskStatusLoaded by remember(uid, sessionId) { mutableStateOf(false) }
     var answeredStatuses by remember(uid, sessionId) { mutableStateOf(emptyMap<Long, String>()) }
     fun statusOf(event: RiskEventDetail) = answeredStatuses[event.id] ?: event.status
     val voiceEventStatus = voiceEventId?.let { id ->
@@ -295,6 +296,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 }
                 if (FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
                     riskEvents = events
+                    riskStatusLoaded = true
                     answeredStatuses = answeredStatuses.filterKeys { id -> events.none { it.id == id && it.status != "PENDING" } }
                 }
             } catch (error: CancellationException) {
@@ -476,8 +478,8 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     safetyStatus = when {
                         confirmedRisk -> "EMERGENCY"
                         pendingRisk -> "RISK_SUSPECTED"
-                        activeVoice?.status == "RISK_SUSPECTED" -> "SAFE"
-                        else -> activeVoice?.status
+                        riskStatusLoaded -> "SAFE"
+                        else -> null
                     },
                     onJourneyStart = { route, _, destinationName, selectedRegistrations, _, _, _, _, routeType, phoneVoiceEnabled ->
                         if (journeyPending || sessionId != null) {
