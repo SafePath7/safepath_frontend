@@ -8,12 +8,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.safepath_test1.wear.comm.MapImage
 import com.example.safepath_test1.wear.comm.RiskCheck
+import com.example.safepath_test1.wear.comm.RouteDeviationCheck
+import com.example.safepath_test1.wear.comm.RouteDeviationStates
 import com.example.safepath_test1.wear.comm.SosConfirm
 import com.example.safepath_test1.wear.comm.SosConfirmStates
 import com.example.safepath_test1.wear.comm.StatusUpdate
 import com.example.safepath_test1.wear.state.AlertState
 import com.example.safepath_test1.wear.state.CHECK_IN_COUNTDOWN_MS
+import com.example.safepath_test1.wear.state.ROUTE_DEVIATION_COUNTDOWN_MS
+import com.example.safepath_test1.wear.state.RouteDeviationPrompt
 import com.example.safepath_test1.wear.state.RouteMapState
+import com.example.safepath_test1.wear.state.isRouteDeviationOpen
 import com.example.safepath_test1.wear.state.RouteStatus
 import com.example.safepath_test1.wear.state.isStatusStale
 import com.example.safepath_test1.wear.state.statusOrStale
@@ -44,6 +49,17 @@ internal class WearAppState {
     /** 폰의 SOS 버튼이 막혀 있는지. 이번 귀가에서 위험이 확정되면 워치 SOS 버튼도 같이 막는다. */
     var sosBlocked: Boolean by mutableStateOf(false)
         private set
+
+    /** 지금 띄운 경로 이탈 확인 질문(명세 W-03). 없으면 null이다. 위험 감지 화면이 떠 있으면 그 뒤에 보여 준다. */
+    var routeDeviation: RouteDeviationPrompt? by mutableStateOf(null)
+        private set
+
+    /** 경로 이탈 질문 화면이 보여 줄 남은 시간(ms). */
+    var routeDeviationRemainingMs: Long by mutableStateOf(ROUTE_DEVIATION_COUNTDOWN_MS)
+        private set
+
+    /** 마지막으로 띄운 경로 이탈 질문. 닫힌 질문이 다시 와도(기존 값 읽기 등) 또 띄우지 않게 기억한다. */
+    private var lastRouteDeviationId: String? = null
 
     /** 확인 질문 화면이 보여 줄 남은 시간(ms). */
     var checkInRemainingMs: Long by mutableStateOf(CHECK_IN_COUNTDOWN_MS)
@@ -154,6 +170,33 @@ internal class WearAppState {
                 SosConfirmStates.FAILED -> alert.sosResult(confirm.requestId, false, now)
                 else -> alert
             }
+    }
+
+    // ---- 경로 이탈 확인 (폰 화면을 따라 뜨고 닫힌다) ----
+
+    /** 폰의 경로 이탈 질문. 열림이면 띄우고(이미 띄운 질문·마감 지난 질문은 무시), 닫힘이면 같은 질문일 때 닫는다. */
+    fun onRouteDeviationCheck(check: RouteDeviationCheck, now: Long = System.currentTimeMillis()) {
+        when (check.state) {
+            RouteDeviationStates.OPEN -> {
+                if (check.questionId.isBlank() || check.questionId == lastRouteDeviationId) return
+                if (!isRouteDeviationOpen(check.deadlineAt, now)) return
+                lastRouteDeviationId = check.questionId
+                val prompt = RouteDeviationPrompt(check.questionId, check.deadlineAt)
+                routeDeviationRemainingMs = prompt.remainingMs(now)
+                routeDeviation = prompt
+            }
+            RouteDeviationStates.CLOSED ->
+                if (routeDeviation?.questionId == check.questionId) routeDeviation = null
+        }
+    }
+
+    fun showRouteDeviationRemaining(remainingMs: Long) {
+        routeDeviationRemainingMs = remainingMs
+    }
+
+    /** 워치에서 답했거나 시간이 다 돼 질문 화면을 닫는다. 시간 초과 답은 폰이 보낸다. */
+    fun closeRouteDeviation() {
+        routeDeviation = null
     }
 
     /** 폰의 해제 신호가 이 위험상황의 것이면 평소 화면으로 돌아간다. */

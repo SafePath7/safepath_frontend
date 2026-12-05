@@ -7,11 +7,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material.MaterialTheme
 import com.example.safepath_test1.wear.comm.RiskAnswers
+import com.example.safepath_test1.wear.comm.RouteDeviationAnswers
 import com.example.safepath_test1.wear.comm.SosRequestActions
 import com.example.safepath_test1.wear.sensors.WatchRiskAnswerSender
+import com.example.safepath_test1.wear.sensors.WatchRouteDeviationAnswerSender
 import com.example.safepath_test1.wear.sensors.WatchSosSender
 import com.example.safepath_test1.wear.state.AlertStage
 import com.example.safepath_test1.wear.state.CHECK_IN_COUNTDOWN_MS
+import com.example.safepath_test1.wear.state.ROUTE_DEVIATION_COUNTDOWN_MS
 
 /**
  * 워치 앱의 최상위 화면. 폰이 Wearable Data Layer(DataClient)로 보내는 길안내 상태·경로·지도 이미지·해제 신호를
@@ -46,6 +49,14 @@ fun WearApp() {
         WatchSosSender.sendRequest(context, SosRequestActions.OPEN, requestId)
     }
 
+    // 경로 이탈 질문의 답을 폰에 넘기고 워치 화면은 바로 닫는다. 백엔드 전송·경로 재탐색은 폰이 기존대로 한다.
+    val answerRouteDeviation: (String) -> Unit = { answer ->
+        state.routeDeviation?.let {
+            WatchRouteDeviationAnswerSender.send(context, it.questionId, answer)
+        }
+        state.closeRouteDeviation()
+    }
+
     // 폰의 위험 확인 질문으로 띄운 확인 질문이면 답을 폰에 보낸다. 테스트로 띄운 질문은 AlertState가 응답을 만들지 않는다.
     // 상태를 바꾸기 전에 불러야 한다. 답한 뒤에는 질문의 이벤트 ID가 지워진다.
     val answerRiskCheck: (String) -> Unit = { answer ->
@@ -59,16 +70,21 @@ fun WearApp() {
     VoiceCaptureEffect(context, active = state.isNavigating)
     DataLayerEffect(context, state)
     StaleStatusEffect(state)
-    // 확인 질문이나 SOS 확인이 뜨면 진동하고 화면을 켜 둔다(폰에서 연 SOS 확인 창을 놓치지 않게).
+    // 경로 이탈 질문은 위험 감지 화면이 없을 때만 보여 준다(위험 쪽이 더 급하다).
+    val routeDeviation = state.routeDeviation.takeIf { state.alert.stage == AlertStage.None }
+    RouteDeviationEffect(state)
+    // 확인 질문, SOS 확인, 경로 이탈 질문이 뜨면 진동하고 화면을 켜 둔다(폰에서 연 질문을 놓치지 않게).
     CheckInAlertEffect(
         context,
         active =
-            state.alert.stage == AlertStage.CheckIn || state.alert.stage == AlertStage.SosConfirm,
+            state.alert.stage == AlertStage.CheckIn ||
+                state.alert.stage == AlertStage.SosConfirm ||
+                routeDeviation != null,
         startedAt =
-            if (state.alert.stage == AlertStage.SosConfirm) {
-                state.alert.sosRequestId
-            } else {
-                state.alert.checkInStartedAt
+            when {
+                state.alert.stage == AlertStage.SosConfirm -> state.alert.sosRequestId
+                state.alert.stage == AlertStage.CheckIn -> state.alert.checkInStartedAt
+                else -> routeDeviation?.deadlineAt ?: 0L
             },
     )
     AlertEffects(
@@ -123,16 +139,25 @@ fun WearApp() {
                         onTestRelease = state::dismissAlert,
                     )
                 AlertStage.None ->
-                    MainScreen(
-                        status = state.status,
-                        routeMap = state.routeMap,
-                        mapBackground = state.mapBackground,
-                        // 폰 SOS와 같이 확인 화면을 거친다(팀 결정으로 "바로 위험상황" 명세를 바꿨다).
-                        onSos = requestSos,
-                        sosEnabled = !state.sosBlocked,
-                        // 테스트용. 폰의 실제 위험 확인 질문(RISK_CHECK)은 DataLayerEffect로 들어온다.
-                        onShieldLongPress = { state.startCheckIn(System.currentTimeMillis()) },
-                    )
+                    if (routeDeviation != null) {
+                        RouteDeviationScreen(
+                            remainingMs = state.routeDeviationRemainingMs,
+                            totalMs = ROUTE_DEVIATION_COUNTDOWN_MS,
+                            onReroute = { answerRouteDeviation(RouteDeviationAnswers.REROUTE) },
+                            onKeepRoute = { answerRouteDeviation(RouteDeviationAnswers.KEEP) },
+                        )
+                    } else {
+                        MainScreen(
+                            status = state.status,
+                            routeMap = state.routeMap,
+                            mapBackground = state.mapBackground,
+                            // 폰 SOS와 같이 확인 화면을 거친다(팀 결정으로 "바로 위험상황" 명세를 바꿨다).
+                            onSos = requestSos,
+                            sosEnabled = !state.sosBlocked,
+                            // 테스트용. 폰의 실제 위험 확인 질문(RISK_CHECK)은 DataLayerEffect로 들어온다.
+                            onShieldLongPress = { state.startCheckIn(System.currentTimeMillis()) },
+                        )
+                    }
             }
         }
     }

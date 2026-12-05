@@ -67,7 +67,9 @@ import com.example.safepath_test1.ui.profile.ProfileScreen
 import com.example.safepath_test1.ui.theme.AppBackground
 import com.example.safepath_test1.ui.theme.SafePathTheme
 import com.example.safepath_test1.wear.WatchAlertState
+import com.example.safepath_test1.wear.WearRouteDeviation
 import com.example.safepath_test1.wear.WearSosConfirm
+import com.example.safepath_test1.wear.comm.RouteDeviationStates
 import com.example.safepath_test1.wear.comm.SosRequestActions
 import com.example.safepath_test1.wear.WearMessenger
 import com.example.safepath_test1.wear.authenticateRelease
@@ -200,6 +202,23 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             android.os.SystemClock.elapsedRealtime() + 15_000L
         }
         var remainingSeconds by remember(notice.id) { mutableIntStateOf(15) }
+        // 경로 이탈 질문을 워치에도 띄우고(명세 W-03), 질문이 닫히면 워치도 닫는다.
+        // 마감 시각을 같이 보내 폰과 워치가 같은 남은 초를 보여 준다.
+        DisposableEffect(notice.id) {
+            val left = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            val deadlineAt = System.currentTimeMillis() + left
+            fun sendToWatch(state: String) =
+                WearMessenger.sendRouteDeviationCheck(context, notice.id, state, deadlineAt)
+            sendToWatch(RouteDeviationStates.OPEN)
+            onDispose { sendToWatch(RouteDeviationStates.CLOSED) }
+        }
+        // 워치에서 답하면 이 화면에서 누른 것과 똑같이 answer()로 처리한다.
+        val watchDeviationAnswer by WearRouteDeviation.answer.collectAsState()
+        LaunchedEffect(watchDeviationAnswer) {
+            val reply = watchDeviationAnswer ?: return@LaunchedEffect
+            val fresh = WearRouteDeviation.consume(reply)
+            if (fresh && reply.questionId == notice.id) answer(reply.answer)
+        }
         LaunchedEffect(notice.id, deadline) {
             while (true) {
                 val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)

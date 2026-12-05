@@ -72,7 +72,8 @@ internal fun VoiceCaptureEffect(context: Context, active: Boolean) {
 }
 
 /**
- * 폰이 보내는 값(상태, 지도 이미지, 해제 신호, SOS 답장, 위험 확인 질문, SOS 확인 창)을 받아 [state]에 반영한다.
+ * 폰이 보내는 값(상태, 지도 이미지, 해제 신호, SOS 답장, 위험 확인 질문, SOS 확인 창, 경로 이탈 질문)을 받아
+ * [state]에 반영한다.
  * 받는 방법과 순서 규칙은 WatchDataReceiver에 있다.
  */
 @Composable
@@ -90,6 +91,14 @@ internal fun DataLayerEffect(context: Context, state: WearAppState) {
                 onMapImage = state::onMapImage,
                 onRelease = state::onRelease,
                 onSosAck = state::onSosAck,
+                onRouteDeviationCheck = { check ->
+                    state.onRouteDeviationCheck(check)
+                    Log.i(
+                        TAG,
+                        "Route deviation questionId=${check.questionId} state=${check.state} " +
+                            "shown=${state.routeDeviation?.questionId == check.questionId}",
+                    )
+                },
                 onSosConfirm = { confirm ->
                     state.onSosConfirm(confirm)
                     Log.i(
@@ -152,6 +161,24 @@ internal fun AlertEffects(state: WearAppState, onCheckInTimeout: () -> Unit) {
             }
             state.showCheckInRemaining(remaining)
             delay(100)
+        }
+    }
+}
+
+/** 경로 이탈 질문의 남은 시간을 줄이고, 마감이 지나면 화면만 닫는다. 시간 초과 답은 폰이 기존대로 보낸다. */
+@Composable
+internal fun RouteDeviationEffect(state: WearAppState) {
+    val prompt = state.routeDeviation
+    LaunchedEffect(prompt) {
+        if (prompt == null) return@LaunchedEffect
+        while (true) {
+            val remaining = prompt.remainingMs(System.currentTimeMillis())
+            state.showRouteDeviationRemaining(remaining)
+            if (remaining <= 0L) {
+                state.closeRouteDeviation()
+                break
+            }
+            delay(200)
         }
     }
 }

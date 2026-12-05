@@ -24,6 +24,8 @@ class DataLayerContractTest {
         assertEquals("/safepath/risk_answer", DataLayerPaths.RISK_ANSWER)
         assertEquals("/safepath/sos_request", DataLayerPaths.SOS_REQUEST)
         assertEquals("/safepath/confirm_sos", DataLayerPaths.SOS_CONFIRM)
+        assertEquals("/safepath/route_deviation_check", DataLayerPaths.ROUTE_DEVIATION_CHECK)
+        assertEquals("/safepath/route_deviation_answer", DataLayerPaths.ROUTE_DEVIATION_ANSWER)
     }
 
     @Test
@@ -42,6 +44,8 @@ class DataLayerContractTest {
                 DataLayerPaths.RISK_ANSWER,
                 DataLayerPaths.SOS_REQUEST,
                 DataLayerPaths.SOS_CONFIRM,
+                DataLayerPaths.ROUTE_DEVIATION_CHECK,
+                DataLayerPaths.ROUTE_DEVIATION_ANSWER,
             )
         assertEquals(all.size, all.toSet().size)
     }
@@ -52,6 +56,7 @@ class DataLayerContractTest {
         assertFalse(DataLayerPaths.RISK_CHECK.startsWith(DataLayerPaths.SOS))
         assertFalse(DataLayerPaths.RISK_ANSWER.startsWith(DataLayerPaths.SOS))
         assertFalse(DataLayerPaths.SOS_CONFIRM.startsWith(DataLayerPaths.SOS))
+        assertFalse(DataLayerPaths.ROUTE_DEVIATION_ANSWER.startsWith(DataLayerPaths.SOS))
     }
 
     @Test

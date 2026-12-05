@@ -59,6 +59,15 @@ object DataLayerPaths {
      * [RISK_CHECK]처럼 "/safepath/sos"로 시작하지 않게 지었다. 폰의 SOS 서비스가 자기가 쓴 값으로 깨지 않게 하기 위해서다.
      */
     const val SOS_CONFIRM = "/safepath/confirm_sos"
+
+    /**
+     * 폰 → 워치: 경로 이탈 확인 질문(열림·닫힘). 폰의 "경로에서 벗어났어요" 화면과 같은 시점에 워치에도 띄운다(명세 W-03).
+     * 질문 수신·답 전송·재탐색·시간 초과는 폰이 기존대로 하고, 워치는 같은 질문을 보여 주고 답만 넘긴다.
+     */
+    const val ROUTE_DEVIATION_CHECK = "/safepath/route_deviation_check"
+
+    /** 워치 → 폰: 경로 이탈 확인 질문에 대한 답(경로 다시 찾기·원래 경로). */
+    const val ROUTE_DEVIATION_ANSWER = "/safepath/route_deviation_answer"
 }
 
 /** [DataLayerPaths.STATUS] DataMap 키와 값. */
@@ -203,6 +212,51 @@ object SosConfirmStates {
 
     /** 확인 창 변화 없이 [SosConfirmKeys.BLOCKED](SOS 버튼을 막을지)만 알린다. */
     const val SYNC = "SYNC"
+}
+
+/** [DataLayerPaths.ROUTE_DEVIATION_CHECK] DataMap 키. */
+object RouteDeviationCheckKeys {
+    /** 경로 이탈 질문 ID(String). 백엔드가 준 값을 그대로 담고, 워치는 답할 때 그대로 돌려준다. */
+    const val QUESTION_ID = "questionId"
+
+    /** 상태([RouteDeviationStates]의 값 중 하나, String). */
+    const val STATE = "state"
+
+    /** 응답 마감 시각(Long, Unix epoch 밀리초). 폰과 워치가 같은 남은 초를 보여 주는 기준이다. */
+    const val DEADLINE_AT = "deadlineAt"
+
+    /** 폰이 보낸 시각(Long, Unix epoch 밀리초). 같은 내용을 다시 보내도 걸러지지 않게 매번 담는다. */
+    const val UPDATED_AT = "updatedAt"
+}
+
+/** [RouteDeviationCheckKeys.STATE]가 가질 수 있는 값. */
+object RouteDeviationStates {
+    /** 폰에 경로 이탈 질문이 떠 있다. */
+    const val OPEN = "OPEN"
+
+    /** 질문이 닫혔다(어느 쪽이든 답했거나 시간이 지남). */
+    const val CLOSED = "CLOSED"
+}
+
+/** [DataLayerPaths.ROUTE_DEVIATION_ANSWER] DataMap 키. */
+object RouteDeviationAnswerKeys {
+    /** 답한 질문의 [RouteDeviationCheckKeys.QUESTION_ID]를 그대로 돌려준다. */
+    const val QUESTION_ID = "questionId"
+
+    /** 답([RouteDeviationAnswers]의 값 중 하나, String). */
+    const val ANSWER = "answer"
+
+    /** 워치에서 답한 시각(Long, Unix epoch 밀리초). */
+    const val ANSWERED_AT = "answeredAt"
+}
+
+/** [RouteDeviationAnswerKeys.ANSWER]가 가질 수 있는 값. 폰은 그대로 백엔드 답(answerDeviation)으로 쓴다. */
+object RouteDeviationAnswers {
+    /** "경로 다시 찾기". */
+    const val REROUTE = "YES"
+
+    /** "원래 경로로 갈게요". */
+    const val KEEP = "NO"
 }
 
 /** [DataLayerPaths.SOS_ACK] DataMap 키. */

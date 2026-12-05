@@ -6,6 +6,7 @@ import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.wear.comm.DataLayerPaths
 import com.example.safepath_test1.wear.comm.ReleaseKeys
 import com.example.safepath_test1.wear.comm.RiskCheckKeys
+import com.example.safepath_test1.wear.comm.RouteDeviationCheckKeys
 import com.example.safepath_test1.wear.comm.SosAckKeys
 import com.example.safepath_test1.wear.comm.SosConfirmKeys
 import com.example.safepath_test1.wear.comm.StatusKeys
@@ -158,6 +159,37 @@ internal object WearMessenger {
                 Log.i(TAG, "SOS confirm synced requestId=$requestId state=$state blocked=$blocked")
             }
             .addOnFailureListener { e -> Log.e(TAG, "SOS confirm failed state=$state", e) }
+    }
+
+    /**
+     * 경로 이탈 확인 질문의 상태([state]: RouteDeviationStates의 값)를 워치에 보낸다(명세 W-03).
+     * 워치는 열림이면 같은 질문을 띄우고, 닫힘이면 닫는다. [deadlineAt]은 응답 마감 시각(ms)으로,
+     * 워치가 폰과 같은 남은 초를 보여 주는 기준이다. 같은 내용도 걸러지지 않게 매번 updatedAt을 담는다.
+     */
+    fun sendRouteDeviationCheck(
+        context: Context,
+        questionId: String,
+        state: String,
+        deadlineAt: Long,
+    ) {
+        val request =
+            PutDataMapRequest.create(DataLayerPaths.ROUTE_DEVIATION_CHECK)
+                .apply {
+                    dataMap.putString(RouteDeviationCheckKeys.QUESTION_ID, questionId)
+                    dataMap.putString(RouteDeviationCheckKeys.STATE, state)
+                    dataMap.putLong(RouteDeviationCheckKeys.DEADLINE_AT, deadlineAt)
+                    dataMap.putLong(RouteDeviationCheckKeys.UPDATED_AT, System.currentTimeMillis())
+                }
+                .asPutDataRequest()
+                .setUrgent()
+        Wearable.getDataClient(context)
+            .putDataItem(request)
+            .addOnSuccessListener {
+                Log.i(TAG, "Route deviation check synced questionId=$questionId state=$state")
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Route deviation check failed state=$state", e)
+            }
     }
 
     /**
