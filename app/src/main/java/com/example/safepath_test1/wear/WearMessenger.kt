@@ -216,7 +216,18 @@ internal object WearMessenger {
             .addOnFailureListener { e -> Log.e(TAG, "Risk check failed eventId=$eventId", e) }
     }
 
+    /**
+     * 세션이 끝나 워치를 대기 화면으로 보낸다. 워치가 위험상황이었으면(WatchAlertState) 그 기록과 남은 SOS 알림을
+     * 지우고, 워치의 위험상황 화면도 해제 신호로 닫는다. 위험 해제 없이 세션을 끝내면 기록이 남아
+     * 다음 세션 시작부터 SOS가 막혔다(sosBlocked).
+     */
     fun sendIdle(context: Context) {
+        if (WatchAlertState.requestedAt.value != null) {
+            Log.i(TAG, "Session ended during watch alert - clearing it")
+            WatchAlertState.clear()
+            cancelSosNotification(context)
+            sendRelease(context)
+        }
         send(context, StatusStates.IDLE)
     }
 
