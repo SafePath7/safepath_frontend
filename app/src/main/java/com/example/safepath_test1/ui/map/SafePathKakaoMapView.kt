@@ -62,6 +62,28 @@ private data class FacilityViewport(
     val west: Double,
     val north: Double,
     val east: Double,
+) {
+    fun covers(viewport: FacilityViewport): Boolean =
+        zoom == viewport.zoom && south <= viewport.south && west <= viewport.west &&
+            north >= viewport.north && east >= viewport.east
+
+    fun buffered(): FacilityViewport {
+        val latitudeMargin = (north - south) * 0.2
+        val longitudeMargin = (east - west) * 0.2
+        return copy(
+            south = (south - latitudeMargin).coerceAtLeast(-90.0),
+            west = (west - longitudeMargin).coerceAtLeast(-180.0),
+            north = (north + latitudeMargin).coerceAtMost(90.0),
+            east = (east + longitudeMargin).coerceAtMost(180.0),
+        )
+    }
+}
+
+private data class FacilitySnapshot(
+    val viewport: FacilityViewport,
+    val result: com.example.safepath_test1.api.ServerFacilities,
+    val retry: Int,
+    val fetchedAt: Long,
 )
 private const val MaxCctvLabels = 2_000
 private const val MaxStreetlightLabels = 4_000
@@ -105,28 +127,37 @@ fun SafePathKakaoMapView(
     var kakaoMap by remember { mutableStateOf<KakaoMap?>(null) }
     var hasCentered by remember { mutableStateOf(false) }
     var lastRecenterToken by remember { mutableIntStateOf(recenterToken) }
-    var cameraRevision by remember { mutableIntStateOf(0) }
+    var settledCamera by remember { mutableStateOf<com.kakao.vectormap.camera.CameraPosition?>(null) }
     var browsingMap by remember { mutableStateOf(false) }
     var mapSize by remember { mutableStateOf(IntSize.Zero) }
     var facilityViewport by remember { mutableStateOf<FacilityViewport?>(null) }
+    val facilityCache = remember { ArrayDeque<FacilitySnapshot>() }
+    var renderedFacilities by remember(kakaoMap) { mutableStateOf<FacilitySnapshot?>(null) }
 
-    LaunchedEffect(kakaoMap, cameraRevision, mapSize) {
+    LaunchedEffect(kakaoMap, settledCamera, mapSize) {
         val map = kakaoMap ?: return@LaunchedEffect
         if (mapSize.width <= 0 || mapSize.height <= 0) return@LaunchedEffect
+        val camera = settledCamera ?: map.cameraPosition
+        val center = camera?.position ?: (latestCurrentLocation ?: latestFallback ?: latestDestination ?: SeoulFallback).let { LatLng.from(it.latitude, it.longitude) }
+        val zoomLevel = camera?.zoomLevel ?: map.zoomLevel
         val corners = listOfNotNull(
             map.fromScreenPoint(0, 0),
             map.fromScreenPoint(mapSize.width - 1, 0),
             map.fromScreenPoint(0, mapSize.height - 1),
             map.fromScreenPoint(mapSize.width - 1, mapSize.height - 1),
         )
-        if (corners.size != 4) return@LaunchedEffect
-        val south = corners.minOf { it.latitude }.coerceIn(-90.0, 90.0)
-        val west = corners.minOf { it.longitude }.coerceIn(-180.0, 180.0)
-        val north = corners.maxOf { it.latitude }.coerceIn(-90.0, 90.0)
-        val east = corners.maxOf { it.longitude }.coerceIn(-180.0, 180.0)
+        // Screen projection may not be ready when the map first lays out or when tilted.
+        val extent = 0.015 * Math.pow(2.0, (16 - zoomLevel).coerceIn(-4, 9).toDouble())
+        val hasBounds = corners.size == 4 &&
+            corners.maxOf { it.latitude } > corners.minOf { it.latitude } &&
+            corners.maxOf { it.longitude } > corners.minOf { it.longitude }
+        val south = (if (hasBounds) corners.minOf { it.latitude } else center.latitude - extent).coerceIn(-90.0, 90.0)
+        val west = (if (hasBounds) corners.minOf { it.longitude } else center.longitude - extent).coerceIn(-180.0, 180.0)
+        val north = (if (hasBounds) corners.maxOf { it.latitude } else center.latitude + extent).coerceIn(-90.0, 90.0)
+        val east = (if (hasBounds) corners.maxOf { it.longitude } else center.longitude + extent).coerceIn(-180.0, 180.0)
         if (south >= north || west >= east) return@LaunchedEffect
         // Kakao SDK zoom increases as the camera moves closer. The API's level goes the other way.
-        val level = (19 - map.zoomLevel).coerceIn(1, 14)
+        val level = (19 - zoomLevel).coerceIn(1, 14)
         val zoom = if (north - south > 0.06 || east - west > 0.06) level.coerceAtLeast(4) else level
         facilityViewport = FacilityViewport(zoom, south, west, north, east)
     }
@@ -161,7 +192,7 @@ fun SafePathKakaoMapView(
                     map.setOnCameraMoveStartListener { _, gesture ->
                         if (gesture != GestureType.Unknown) browsingMap = true
                     }
-                    map.setOnCameraMoveEndListener { _, _, _ -> cameraRevision++ }
+                    map.setOnCameraMoveEndListener { _, position, _ -> settledCamera = position }
                     map.setOnMapClickListener { _, position, _, _ ->
                         latestOnMapClick?.invoke(GeoPoint(position.latitude, position.longitude))
                     }
@@ -267,11 +298,19 @@ fun SafePathKakaoMapView(
         otherLayer?.setVisible(showSafetyFacilities)
         if (!showSafetyFacilities) return@LaunchedEffect
         val viewport = facilityViewport ?: return@LaunchedEffect
-        val result = try {
-            // Let the latest camera position replace an in-flight request after another move.
+        val now = android.os.SystemClock.elapsedRealtime()
+        val cached = facilityCache.firstOrNull {
+            it.retry == facilityRetry && now - it.fetchedAt < 60_000L && it.viewport.covers(viewport)
+        }
+        val snapshot = cached ?: try {
             kotlinx.coroutines.delay(200)
-            mapBackend.facilities(viewport.zoom, viewport.south, viewport.west, viewport.north, viewport.east)
-                .also { check(it.mode == "MARKER" || it.mode == "CLUSTER") }
+            val bounds = viewport.buffered()
+            val result = mapBackend.facilities(bounds.zoom, bounds.south, bounds.west, bounds.north, bounds.east)
+            check(result.mode == "MARKER" || result.mode == "CLUSTER")
+            FacilitySnapshot(bounds, result, facilityRetry, android.os.SystemClock.elapsedRealtime()).also {
+                facilityCache.addFirst(it)
+                if (facilityCache.size > 6) facilityCache.removeLast()
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -279,11 +318,14 @@ fun SafePathKakaoMapView(
             types.forEach { (type, _, _) -> latestFacilityStatus(type, false) }
             return@LaunchedEffect
         }
+        types.forEach { (type, _, _) -> latestFacilityStatus(type, true) }
+        if (renderedFacilities === snapshot) return@LaunchedEffect
+        renderedFacilities = snapshot
+        val result = snapshot.result
         val facilities = result.facilities.orEmpty().distinctBy { it.id }
         layers.forEach { (_, layer, _) -> layer.removeAll() }
         otherLayer?.removeAll()
         layers.forEach { (type, layer, icon) ->
-            latestFacilityStatus(type, true)
             val style = facilityMarkerStyle(context, icon)
             val labels = facilities.asSequence().filter { facility ->
                 when (type) {

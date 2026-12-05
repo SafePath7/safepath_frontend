@@ -51,7 +51,9 @@ internal interface FacilityApi {
 internal class MapBackend(context: Context) {
     private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 60)
     private val routes by lazy { backend.createApi(RouteSearchApi::class.java) }
-    private val facilities by lazy { backend.createApi(FacilityApi::class.java) }
+    private val facilities by lazy {
+        AuthenticatedBackend(context, readTimeoutSeconds = 12).createApi(FacilityApi::class.java)
+    }
     suspend fun routes(origin: RouteCoordinate, destination: RouteCoordinate) =
         backend.request { routes.routes(it, RouteSearchBody(origin, destination)) }
     suspend fun facilities(zoom: Int, south: Double, west: Double, north: Double, east: Double) =
