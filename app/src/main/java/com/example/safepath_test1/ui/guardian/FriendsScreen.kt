@@ -36,7 +36,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.safepath_test1.api.BackendFriend
 import com.example.safepath_test1.api.GuardianRegistration
 import com.example.safepath_test1.friends.GuardianInviteLink
-import com.example.safepath_test1.friends.parseGuardianInvite
 import com.example.safepath_test1.friends.shareFriendInvite
 import com.example.safepath_test1.ui.theme.AppBackground
 import com.example.safepath_test1.ui.theme.AppBorder
@@ -55,7 +54,6 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val invite by GuardianInviteLink.code.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
-    var inviteInput by rememberSaveable { mutableStateOf("") }
     var showInvite by rememberSaveable { mutableStateOf(false) }
     var showRequests by rememberSaveable { mutableStateOf(false) }
     var selectedFriendId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -69,12 +67,6 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(invite) {
-        invite?.let { code ->
-            inviteInput = code
-            showInvite = true
-        }
-    }
     LaunchedEffect(state.inviteCode) {
         state.inviteCode?.let { code ->
             model.consumeInvite()
@@ -85,7 +77,6 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
         state.acceptedInvite?.let { code ->
             GuardianInviteLink.consume(context, code)
             showInvite = false
-            inviteInput = ""
             Toast.makeText(context, "서로 친구가 되었어요.", Toast.LENGTH_LONG).show()
             model.consumeAcceptedInvite()
         }
@@ -175,7 +166,7 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
                 Icon(Icons.Default.Monitor, contentDescription = "귀가 모니터링")
             }
             FloatingActionButton(
-                onClick = { inviteInput = ""; showInvite = true },
+                onClick = { showInvite = true },
                 modifier = Modifier.size(56.dp),
                 shape = CircleShape,
                 containerColor = SafeBlue,
@@ -187,7 +178,6 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
     }
 
     if (showInvite) {
-        val code = parseGuardianInvite(inviteInput)
         AlertDialog(
             onDismissRequest = { if (!state.busy) showInvite = false },
             shape = RoundedCornerShape(28.dp),
@@ -224,42 +214,25 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
                             Text("카카오톡으로 초대 보내기")
                         }
                     }
-                    HorizontalDivider()
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("받은 초대", style = MaterialTheme.typography.titleSmall, color = TextMain)
-                        OutlinedTextField(
-                            value = inviteInput,
-                            onValueChange = { inviteInput = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("초대 링크 또는 코드") },
-                            leadingIcon = { Icon(Icons.Default.Link, null) },
-                            shape = RoundedCornerShape(14.dp),
-                            singleLine = true,
-                            enabled = !state.busy,
-                            isError = inviteInput.isNotBlank() && code == null,
-                            supportingText = if (inviteInput.isNotBlank() && code == null) {
-                                { Text("초대 링크 또는 코드를 확인해 주세요.") }
-                            } else {
-                                null
-                            },
-                        )
-                        if (code != null) {
-                            Text(
-                                "수락하면 초대한 사람의 위치, 귀가 상태와 개인정보를 볼 수 있는 보호자로 등록돼요.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
+            confirmButton = { TextButton(enabled = !state.busy, onClick = { showInvite = false }) { Text("닫기") } },
+        )
+    }
+
+    invite?.let { code ->
+        AlertDialog(
+            onDismissRequest = { if (!state.busy) GuardianInviteLink.consume(context, code) },
+            title = { Text("친구 초대") },
+            text = { Text("수락하면 초대한 사람의 위치, 귀가 상태와 개인정보를 볼 수 있는 보호자로 등록돼요.") },
             confirmButton = {
-                TextButton(enabled = code != null && !state.busy, onClick = { code?.let(model::acceptInvite) }) {
-                    Text("초대 수락")
-                }
+                TextButton(enabled = !state.busy, onClick = { model.acceptInvite(code) }) { Text("초대 수락") }
             },
-            dismissButton = { TextButton(enabled = !state.busy, onClick = { showInvite = false }) { Text("닫기") } },
+            dismissButton = {
+                TextButton(enabled = !state.busy, onClick = { GuardianInviteLink.consume(context, code) }) { Text("닫기") }
+            },
         )
     }
 

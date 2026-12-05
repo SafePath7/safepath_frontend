@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -58,6 +59,7 @@ class JourneyLocationService : Service() {
     private var retryDelayMillis = 1_000L
     private var sender: Job? = null
     private var phoneVoice: Job? = null
+    private var voiceSourceMonitor: Job? = null
     private var riskRecording: Job? = null
     private var inFlightTimestamp: Long? = null
     private var sentAt = 0L
@@ -93,6 +95,7 @@ class JourneyLocationService : Service() {
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return stopAndReturn()
         if (ownerUid == uid && channelId == channel) return START_NOT_STICKY
         riskRecording?.cancel()
+        voiceSourceMonitor?.cancel()
         phoneVoice?.cancel()
         phoneVoice = null
         socket?.cancel()
@@ -115,7 +118,7 @@ class JourneyLocationService : Service() {
         getSharedPreferences("backend_sessions", MODE_PRIVATE).getString(uid, null)?.let { session ->
             riskRecording = scope.launch { monitorRiskRecording(applicationContext, uid, session) }
         }
-        startPhoneVoice(uid, channel)
+        voiceSourceMonitor = scope.launch { monitorPhoneVoiceSource(uid, channel) }
         connect()
         sender = scope.launch {
             var lastStoredAt = 0L
@@ -239,6 +242,21 @@ class JourneyLocationService : Service() {
         val waitMillis = retryDelayMillis
         retryDelayMillis = (waitMillis * 2).coerceAtMost(60_000L)
         retry = scope.launch { delay(waitMillis); connect() }
+    }
+
+    private suspend fun monitorPhoneVoiceSource(uid: String, channel: String) {
+        val sessions = getSharedPreferences("backend_sessions", MODE_PRIVATE)
+        if (!sessions.getBoolean("$uid.phone_voice", false)) return
+        while (ownerUid == uid && channelId == channel) {
+            if (canUsePhoneMicrophone(applicationContext)) {
+                if (phoneVoice == null) startPhoneVoice(uid, channel)
+            } else if (phoneVoice != null) {
+                phoneVoice?.cancelAndJoin()
+                phoneVoice = null
+                phoneVoiceState.value = null
+            }
+            delay(1_000)
+        }
     }
 
     private fun startPhoneVoice(uid: String, channel: String) {

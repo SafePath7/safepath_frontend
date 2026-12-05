@@ -13,6 +13,7 @@ import com.example.safepath_test1.wear.VOICE_SAMPLE_RATE_HZ
 import com.example.safepath_test1.wear.VoiceWindowBuffer
 import com.example.safepath_test1.wear.pcm16ToWav
 import com.google.firebase.auth.FirebaseAuth
+import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -22,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
@@ -61,6 +63,17 @@ internal interface PhoneVoiceAnalysisApi {
         @Part("event_id") eventId: RequestBody?,
     ): PhoneVoiceResult
 }
+
+internal suspend fun canUsePhoneMicrophone(context: Context): Boolean =
+    try {
+        withTimeoutOrNull(2_000) {
+            Wearable.getNodeClient(context).connectedNodes.await().isEmpty()
+        } == true
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        false
+    }
 
 private data class VoiceFrame(val sequence: Long, val capturedAt: Long, val pcm: ByteArray)
 
@@ -118,7 +131,7 @@ internal suspend fun detectPhoneVoice(context: Context, uid: String, session: St
         )
         suspend fun send(refresh: Boolean): PhoneVoiceResult? {
             val token = user.getIdToken(refresh).await().token ?: return null
-            if (!isCurrentRecordingSession(context, uid, session)) return null
+            if (!canUsePhoneMicrophone(context) || !isCurrentRecordingSession(context, uid, session)) return null
             val confirmedEventId = confirmedRecordingEvent(context, uid, session)
             return api.analyze(
                 "Bearer $token", file, RequestBody.create(textType, session),
