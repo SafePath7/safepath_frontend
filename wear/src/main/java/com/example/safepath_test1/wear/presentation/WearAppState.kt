@@ -127,6 +127,11 @@ internal class WearAppState {
         alert = alert.dismiss()
     }
 
+    /** 위험상황 화면을 다 보여 줬다. 길안내 화면으로 돌아가고 위험상황은 이어진다. */
+    fun closeAlertScreen(requestedAt: Long) {
+        alert = alert.closeAlertScreen(requestedAt)
+    }
+
     /** 폰이 SOS를 받았다는 답장. 지금 위험상황의 것이면 전달됨으로 바꾼다. */
     fun onSosAck(triggeredAt: Long) {
         alert = alert.acknowledgedBy(triggeredAt)

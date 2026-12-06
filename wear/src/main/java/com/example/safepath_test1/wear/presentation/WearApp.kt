@@ -97,8 +97,8 @@ fun WearApp() {
 
     MaterialTheme {
         Box(modifier = Modifier.fillMaxSize()) {
-            when (state.alert.stage) {
-                AlertStage.CheckIn ->
+            when {
+                state.alert.stage == AlertStage.CheckIn ->
                     CheckInScreen(
                         remainingMs = state.checkInRemainingMs,
                         totalMs = CHECK_IN_COUNTDOWN_MS,
@@ -112,7 +112,7 @@ fun WearApp() {
                             requestHelp()
                         },
                     )
-                AlertStage.SosConfirm ->
+                state.alert.stage == AlertStage.SosConfirm ->
                     SosConfirmScreen(
                         failed = state.alert.sosFailed,
                         onCancel = {
@@ -133,32 +133,38 @@ fun WearApp() {
                             }
                         },
                     )
-                AlertStage.Alerted ->
+                state.alert.showsAlertScreen ->
                     GuardianAlertedScreen(
                         requestedAt = state.alert.helpRequestedAt,
                         delivery = state.alert.delivery,
+                        remainingMs =
+                            state.alert.alertScreenRemainingMs(System.currentTimeMillis()),
                         onTestRelease = state::dismissAlert,
                     )
-                AlertStage.None ->
-                    if (routeDeviation != null) {
-                        RouteDeviationScreen(
-                            remainingMs = state.routeDeviationRemainingMs,
-                            totalMs = ROUTE_DEVIATION_COUNTDOWN_MS,
-                            onReroute = { answerRouteDeviation(RouteDeviationAnswers.REROUTE) },
-                            onKeepRoute = { answerRouteDeviation(RouteDeviationAnswers.KEEP) },
-                        )
-                    } else {
-                        MainScreen(
-                            status = state.status,
-                            routeMap = state.routeMap,
-                            mapBackground = state.mapBackground,
-                            // 폰 SOS와 같이 확인 화면을 거친다(팀 결정으로 "바로 위험상황" 명세를 바꿨다).
-                            onSos = requestSos,
-                            sosEnabled = !state.sosBlocked,
-                            // 테스트용. 폰의 실제 위험 확인 질문(RISK_CHECK)은 DataLayerEffect로 들어온다.
-                            onShieldLongPress = { state.startCheckIn(System.currentTimeMillis()) },
-                        )
-                    }
+                routeDeviation != null ->
+                    RouteDeviationScreen(
+                        remainingMs = state.routeDeviationRemainingMs,
+                        totalMs = ROUTE_DEVIATION_COUNTDOWN_MS,
+                        onReroute = { answerRouteDeviation(RouteDeviationAnswers.REROUTE) },
+                        onKeepRoute = { answerRouteDeviation(RouteDeviationAnswers.KEEP) },
+                    )
+                // 평소, 또는 위험상황 화면을 다 보여 준 뒤(위험상황 중에도 지도를 볼 수 있다).
+                else -> {
+                    val inAlert = state.alert.stage == AlertStage.Alerted
+                    MainScreen(
+                        status = state.status,
+                        routeMap = state.routeMap,
+                        mapBackground = state.mapBackground,
+                        // 폰 SOS와 같이 확인 화면을 거친다(팀 결정으로 "바로 위험상황" 명세를 바꿨다).
+                        onSos = requestSos,
+                        // 이미 위험상황이면 다시 보낼 SOS가 없다.
+                        sosEnabled = !state.sosBlocked && !inAlert,
+                        // 폰에서 SOS가 보내졌거나(sosBlocked) 워치가 위험상황이면 배지를 빨간 "위험상황"으로.
+                        danger = state.sosBlocked || inAlert,
+                        // 테스트용. 폰의 실제 위험 확인 질문(RISK_CHECK)은 DataLayerEffect로 들어온다.
+                        onShieldLongPress = { state.startCheckIn(System.currentTimeMillis()) },
+                    )
+                }
             }
         }
     }

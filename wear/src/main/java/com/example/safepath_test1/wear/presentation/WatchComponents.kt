@@ -47,7 +47,7 @@ internal fun WatchScreenScaffold(
     }
 }
 
-/** 앞에 초록 점이 붙은 알약 모양 상태 표시. [MovingBadge]와 [DetectionChip]이 크기와 글자만 달리해서 쓴다. */
+/** 앞에 점([dotColor], 기본 초록)이 붙은 알약 모양 상태 표시. [MovingBadge]와 [DetectionChip]이 크기와 글자만 달리해서 쓴다. */
 @Composable
 internal fun StatusPill(
     text: String,
@@ -57,6 +57,7 @@ internal fun StatusPill(
     fontWeight: FontWeight,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
+    dotColor: Color = WatchColors.Success,
 ) {
     val s = rememberWatchScale()
     Row(
@@ -68,7 +69,7 @@ internal fun StatusPill(
                 .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(s.dp(7)).clip(CircleShape).background(WatchColors.Success))
+        Box(Modifier.size(s.dp(7)).clip(CircleShape).background(dotColor))
         Text(
             text = text,
             color = Color.White,
@@ -79,12 +80,13 @@ internal fun StatusPill(
     }
 }
 
-/** "● 이동중" 알약 배지. 명세: 높이 22, 앞에 초록 점. */
+/** "● 이동중" 알약 배지. 명세: 높이 22, 앞에 초록 점. 위험상황([danger])이면 빨간 점과 "위험상황"으로 바뀐다. */
 @Composable
-internal fun MovingBadge(modifier: Modifier = Modifier) {
+internal fun MovingBadge(modifier: Modifier = Modifier, danger: Boolean = false) {
     val s = rememberWatchScale()
     StatusPill(
-        text = "  이동중",
+        text = if (danger) "  위험상황" else "  이동중",
+        dotColor = if (danger) WatchColors.Danger else WatchColors.Success,
         height = s.dp(22),
         horizontalPadding = s.dp(10),
         fontSize = s.sp(12),
