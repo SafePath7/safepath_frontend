@@ -274,4 +274,36 @@ class AlertFlowTest {
         assertNull(fromPhone.dismiss().startCheckIn(200_000L).riskCause)
         assertNull(AlertState().startCheckIn(100_000L).riskCause)
     }
+
+    @Test
+    fun requestHelp_showsTheAlertScreenForItsTimeOnly() {
+        val alerted = AlertState().requestHelp(100_000L)
+        assertTrue(alerted.showsAlertScreen)
+        assertEquals(ALERT_SCREEN_MS, alerted.alertScreenRemainingMs(100_000L))
+        assertEquals(2_000L, alerted.alertScreenRemainingMs(100_000L + ALERT_SCREEN_MS - 2_000L))
+        assertEquals(0L, alerted.alertScreenRemainingMs(100_000L + ALERT_SCREEN_MS + 1_000L))
+    }
+
+    @Test
+    fun closeAlertScreen_returnsToGuidanceButKeepsTheAlert() {
+        val closed = AlertState().requestHelp(100_000L).closeAlertScreen(100_000L)
+        assertFalse(closed.showsAlertScreen)
+        assertEquals(AlertStage.Alerted, closed.stage)
+        // 화면을 닫아도 해제 신호가 오면 위험상황이 끝난다.
+        assertEquals(AlertStage.None, closed.releasedBy(100_500L).stage)
+    }
+
+    @Test
+    fun closeAlertScreen_ignoresAnotherAlert() {
+        val alerted = AlertState().requestHelp(200_000L)
+        assertTrue(alerted.closeAlertScreen(100_000L).showsAlertScreen)
+        assertFalse(AlertState().closeAlertScreen(100_000L).showsAlertScreen)
+    }
+
+    @Test
+    fun newAlert_showsTheScreenAgain() {
+        val closed = AlertState().requestHelp(100_000L).closeAlertScreen(100_000L)
+        val again = closed.dismiss().requestHelp(200_000L)
+        assertTrue(again.showsAlertScreen)
+    }
 }

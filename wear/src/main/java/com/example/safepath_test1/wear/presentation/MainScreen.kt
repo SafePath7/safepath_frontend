@@ -29,6 +29,7 @@ internal fun MainScreen(
     onSos: () -> Unit,
     onShieldLongPress: () -> Unit,
     sosEnabled: Boolean = true,
+    danger: Boolean = false,
 ) {
     val isNavigating = status is RouteStatus.Found
     Box(
@@ -40,7 +41,7 @@ internal fun MainScreen(
             val pagerState = rememberPagerState(pageCount = { 2 })
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                 if (page == 0) {
-                    GuidancePage(status, routeMap, mapBackground)
+                    GuidancePage(status, routeMap, mapBackground, danger)
                 } else {
                     MovingStatusPage(onShieldLongPress = onShieldLongPress)
                 }

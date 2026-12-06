@@ -151,6 +151,14 @@ internal fun AlertEffects(state: WearAppState, onCheckInTimeout: () -> Unit) {
         state.checkSosAckOverdue()
     }
 
+    // 위험상황 화면은 ALERT_SCREEN_MS 동안만 보여 주고 길안내 화면으로 돌아간다(위험상황은 해제될 때까지 이어진다).
+    LaunchedEffect(state.alert.stage, state.alert.helpRequestedAt) {
+        if (!state.alert.showsAlertScreen) return@LaunchedEffect
+        val requestedAt = state.alert.helpRequestedAt
+        delay(state.alert.alertScreenRemainingMs(System.currentTimeMillis()))
+        state.closeAlertScreen(requestedAt)
+    }
+
     LaunchedEffect(state.alert.stage, state.alert.checkInStartedAt) {
         if (state.alert.stage != AlertStage.CheckIn) return@LaunchedEffect
         while (true) {

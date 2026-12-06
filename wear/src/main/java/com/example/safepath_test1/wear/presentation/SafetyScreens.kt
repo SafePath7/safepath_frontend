@@ -1,5 +1,8 @@
 package com.example.safepath_test1.wear.presentation
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.Text
+import com.example.safepath_test1.wear.state.ALERT_SCREEN_MS
 import com.example.safepath_test1.wear.state.RiskCause
 import com.example.safepath_test1.wear.state.SosDelivery
 import java.text.SimpleDateFormat
@@ -318,14 +323,23 @@ internal fun SosConfirmScreen(
  * 명세대로 해제는 휴대폰에서 하고,
  * 폰이 보낸 해제 신호를 워치가 받으면 이 화면이 닫힌다(WearApp). 폰 쪽 해제 기능이 생기기 전까지는
  * "휴대폰에서 해제" 버튼을 길게 누르면 [onTestRelease]로 해제를 흉내 낼 수 있다(테스트용, 폰 연동 후 제거).
+ *
+ * 이 화면은 [remainingMs]([ALERT_SCREEN_MS] 중 남은 시간) 동안 흰 테두리가 줄어들며 보이고, 다 되면 호출 측이
+ * 길안내 화면으로 돌려보낸다(위험상황은 해제될 때까지 이어진다).
  */
 @Composable
 internal fun GuardianAlertedScreen(
     requestedAt: Long,
     delivery: SosDelivery,
+    remainingMs: Long,
     onTestRelease: () -> Unit,
 ) {
     val s = rememberWatchScale()
+    // 앱을 다시 열어 중간부터 보이더라도 남은 비율에서 시작해 0까지 일정한 속도로 줄인다.
+    val ring = remember(requestedAt) { Animatable(remainingMs.toFloat() / ALERT_SCREEN_MS) }
+    LaunchedEffect(requestedAt) {
+        ring.animateTo(0f, tween(durationMillis = remainingMs.toInt(), easing = LinearEasing))
+    }
     val time =
         remember(requestedAt) {
             SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date(requestedAt))
@@ -338,7 +352,7 @@ internal fun GuardianAlertedScreen(
         }
     val buttonShape = RoundedCornerShape(50)
     WatchScreenScaffold(
-        ringProgress = 1f,
+        ringProgress = ring.value,
         ringColor = Color.White,
         background = WatchColors.DangerBg,
     ) {

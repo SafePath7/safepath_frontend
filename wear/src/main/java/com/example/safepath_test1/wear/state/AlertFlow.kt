@@ -27,6 +27,12 @@ internal const val RISK_CHECK_MAX_AGE_MS = CHECK_IN_COUNTDOWN_MS + RELEASE_CLOCK
 internal const val SOS_CONFIRM_MAX_AGE_MS = 60_000L
 
 /**
+ * 위험상황 화면("보호자에게 알렸어요")을 보여 주는 시간(ms). 테두리가 이 시간 동안 줄어들고, 다 되면 길안내 화면으로
+ * 돌아간다. 위험상황은 해제 신호가 올 때까지 이어지고, 길안내 화면의 상태 배지가 "위험상황"으로 보여 준다.
+ */
+internal const val ALERT_SCREEN_MS = 5_000L
+
+/**
  * 위험 감지 흐름: 평소(길안내) → 확인 질문(UI-W3) → 보호자 알림(UI-W4).
  * SOS 버튼은 폰 SOS와 같이 확인([SosConfirm])을 거쳐 보호자 알림으로 간다.
  */
@@ -77,12 +83,27 @@ internal data class AlertState(
     val sosRequestId: Long = 0L,
     /** SOS 확인 화면에 "보내지 못했어요"를 보여 줄지. 폰의 서버 발송이 실패해 다시 물을 때 켜진다. */
     val sosFailed: Boolean = false,
+    /** 이번 위험상황의 화면([ALERT_SCREEN_MS])을 다 보여 주고 길안내로 돌아갔는지. 위험상황에 새로 들어가면 false다. */
+    val alertScreenClosed: Boolean = false,
     /** 지금 확인 질문의 위험 원인. 테스트로 띄웠거나 폰이 모르는 종류를 보냈으면 null이다. */
     val riskCause: RiskCause? = null,
 ) {
+    /** 위험상황 화면을 보여 줄 차례인지. 위험상황에 들어간 뒤 [ALERT_SCREEN_MS] 동안만 true다. */
+    val showsAlertScreen: Boolean
+        get() = stage == AlertStage.Alerted && !alertScreenClosed
+
+    /** 위험상황 화면을 보여 줄 남은 시간(ms). [ALERT_SCREEN_MS]를 넘거나 0보다 작아지지 않는다. */
+    fun alertScreenRemainingMs(now: Long): Long =
+        (helpRequestedAt + ALERT_SCREEN_MS - now).coerceIn(0L, ALERT_SCREEN_MS)
+
     /** 확인 질문을 시작한다. 방패 길게 누르기(테스트용)로 호출된다. 폰의 질문은 [receiveRiskCheck]로 들어온다. */
     fun startCheckIn(now: Long): AlertState =
-        copy(stage = AlertStage.CheckIn, checkInStartedAt = now, riskEventId = null, riskCause = null)
+        copy(
+            stage = AlertStage.CheckIn,
+            checkInStartedAt = now,
+            riskEventId = null,
+            riskCause = null,
+        )
 
     /**
      * 폰의 위험 확인 질문(이벤트 [eventId], 질문 시각 [requestedAt])을 받아 확인 질문을 띄운다.
@@ -132,7 +153,19 @@ internal data class AlertState(
             helpRequestedAt = now,
             delivery = SosDelivery.Sending,
             riskEventId = null,
+            alertScreenClosed = false,
         )
+
+    /**
+     * 요청 시각이 [requestedAt]인 위험상황의 화면을 닫고 길안내로 돌아간다. 위험상황 자체는 그대로다.
+     * 그 사이 다른 위험상황으로 바뀌었으면 그대로 둔다.
+     */
+    fun closeAlertScreen(requestedAt: Long): AlertState =
+        if (stage == AlertStage.Alerted && helpRequestedAt == requestedAt) {
+            copy(alertScreenClosed = true)
+        } else {
+            this
+        }
 
     /**
      * 요청 시각이 [requestedAt]인 SOS를 보낼 때 연결된 폰이 없었다. 지금 위험상황의 것이고 아직 답장이 오지 않았을 때만 바꾼다.
@@ -207,6 +240,7 @@ internal data class AlertState(
                 helpRequestedAt = now,
                 delivery = SosDelivery.Sending,
                 sosFailed = false,
+                alertScreenClosed = false,
             )
         } else {
             this
@@ -226,6 +260,8 @@ internal data class AlertState(
             helpRequestedAt = requestedAt,
             delivery = SosDelivery.Delivered,
             sosFailed = false,
+            // 워치가 보낸 SOS는 이미 위험상황이라 보던 화면 상태를 그대로 두고, 폰에서 보낸 SOS면 화면을 새로 보여 준다.
+            alertScreenClosed = stage == AlertStage.Alerted && alertScreenClosed,
         )
     }
 

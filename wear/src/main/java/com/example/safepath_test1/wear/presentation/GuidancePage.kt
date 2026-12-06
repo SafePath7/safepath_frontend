@@ -43,6 +43,7 @@ internal fun GuidancePage(
     current: RouteStatus.Found,
     routeMap: RouteMapState?,
     mapBackground: MapBackground?,
+    danger: Boolean = false,
 ) {
     val s = rememberWatchScale()
     // 손가락으로 지도를 둘러보는 상태: 보는 지름(핀치)과 내 위치에서 옮긴 거리(끌기).
@@ -126,7 +127,7 @@ internal fun GuidancePage(
         )
         WatchRing(progress = ui.ringProgress, color = WatchColors.Route)
         WatchClock(Modifier.align(Alignment.TopCenter).offset(y = s.dp(24)))
-        MovingBadge(Modifier.align(Alignment.TopCenter).offset(y = s.dp(48)))
+        MovingBadge(Modifier.align(Alignment.TopCenter).offset(y = s.dp(48)), danger = danger)
         TurnBanner(
             direction = ui.bannerDirection,
             text = ui.bannerText,
