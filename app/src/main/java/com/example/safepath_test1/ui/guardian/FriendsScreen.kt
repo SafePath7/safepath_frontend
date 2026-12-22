@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.safepath_test1.api.BackendFriend
 import com.example.safepath_test1.api.GuardianRegistration
 import com.example.safepath_test1.friends.GuardianInviteLink
+import com.example.safepath_test1.friends.parseGuardianInvite
 import com.example.safepath_test1.friends.shareFriendInvite
 import com.example.safepath_test1.ui.theme.AppBackground
 import com.example.safepath_test1.ui.theme.AppBorder
@@ -55,6 +56,8 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
     val invite by GuardianInviteLink.code.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var showInvite by rememberSaveable { mutableStateOf(false) }
+    var manualInviteInput by rememberSaveable { mutableStateOf("") }
+    var manualInviteError by remember { mutableStateOf<String?>(null) }
     var showRequests by rememberSaveable { mutableStateOf(false) }
     var selectedFriendId by rememberSaveable { mutableStateOf<Long?>(null) }
     var disconnectId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -103,7 +106,7 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("이름 검색") }, singleLine = true)
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         when {
-            state.friends == null && friends.isEmpty() && state.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            state.friends == null && friends.isEmpty() && (state.busy || state.refreshing) -> LinearProgressIndicator(Modifier.fillMaxWidth())
             state.friends != null && friends.isEmpty() ->
                 Text(if (query.isBlank()) "등록된 친구가 없어요." else "검색 결과가 없어요.")
         }
@@ -214,6 +217,42 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
                             Text("카카오톡으로 초대 보내기")
                         }
                     }
+                    HorizontalDivider(color = AppBorder)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "초대 링크나 코드를 받으셨다면 여기에 붙여 넣어 수락할 수 있어요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                        )
+                        OutlinedTextField(
+                            value = manualInviteInput,
+                            onValueChange = { manualInviteInput = it; manualInviteError = null },
+                            label = { Text("초대 링크 또는 코드") },
+                            singleLine = true,
+                            enabled = !state.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        manualInviteError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                val parsed = parseGuardianInvite(manualInviteInput)
+                                if (parsed == null) {
+                                    manualInviteError = "올바른 SafePath 초대 링크나 코드를 입력해 주세요."
+                                } else {
+                                    manualInviteError = null
+                                    manualInviteInput = ""
+                                    model.acceptInvite(parsed)
+                                }
+                            },
+                            enabled = !state.busy && manualInviteInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Icon(Icons.Default.Link, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("초대 링크 수락하기")
+                        }
+                    }
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -254,7 +293,9 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
 
     allFriends.firstOrNull { it.memberId == selectedFriendId }?.let { friend ->
         val guardianLink = accepted.firstOrNull { it.userId == state.myId && it.guardianId == friend.memberId }
-        val protectsFriend = peopleIProtect.any { it.userId == friend.memberId }
+        val protectedLink = peopleIProtect.firstOrNull { it.userId == friend.memberId }
+        val protectsFriend = protectedLink != null
+        val disconnectTarget = guardianLink ?: protectedLink
         val relationship = when {
             guardianLink != null && protectsFriend -> "서로의 보호자"
             protectsFriend -> "내가 보호하는 친구"
@@ -294,12 +335,12 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
                 Button(onClick = { selectedFriendId = null }, shape = RoundedCornerShape(14.dp)) { Text("확인") }
             },
             dismissButton = {
-                if (guardianLink != null) {
+                if (disconnectTarget != null) {
                     TextButton(
                         enabled = !state.busy,
                         onClick = {
                             selectedFriendId = null
-                            disconnectId = guardianLink.id
+                            disconnectId = disconnectTarget.id
                         },
                     ) { Text("연결 해제", color = DangerRed) }
                 }
@@ -312,7 +353,10 @@ internal fun FriendsScreen(modifier: Modifier, onMonitor: () -> Unit) {
         if (row != null) AlertDialog(
             onDismissRequest = { disconnectId = null },
             title = { Text("친구 연결을 해제할까요?") },
-            text = { Text("${row.guardianName}님과의 연결이 해제됩니다.") },
+            text = {
+                val otherName = if (row.userId == state.myId) row.guardianName else row.userName
+                Text("${otherName}님과의 연결이 해제됩니다.")
+            },
             confirmButton = {
                 TextButton(enabled = !state.busy, onClick = { disconnectId = null; model.respond(id, "revoke") }) {
                     Text("연결 해제")

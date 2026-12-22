@@ -67,7 +67,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -141,7 +143,7 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current.density
     val maxPanelHeight = (configuration.screenHeightDp - 220).coerceIn(154, 320).toFloat()
-    var routePanelHeight by rememberSaveable { mutableStateOf(320f) }
+    var routePanelHeight by rememberSaveable { mutableFloatStateOf(320f) }
     LaunchedEffect(maxPanelHeight) { routePanelHeight = maxPanelHeight }
     val panelDrag = rememberDraggableState { delta ->
         routePanelHeight = (routePanelHeight.coerceIn(154f, maxPanelHeight) - delta / density).coerceIn(154f, maxPanelHeight)
@@ -161,7 +163,13 @@ fun HomeScreen(
     var endPin by remember { mutableStateOf("") }
     var endPinError by remember { mutableStateOf(false) }
     var endPinFailures by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(journeyActive) { if (!journeyActive) endPinFailures = 0 }
+    var endPinLockoutUntil by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(journeyActive) {
+        if (!journeyActive) {
+            endPinFailures = 0
+            endPinLockoutUntil = 0L
+        }
+    }
     var endAuthenticating by remember { mutableStateOf(false) }
     var endAuthenticationCancellation by remember { mutableStateOf<android.os.CancellationSignal?>(null) }
     val endAuthenticationScopeActive = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
@@ -174,6 +182,8 @@ fun HomeScreen(
     var destinationConfirmation by remember { mutableIntStateOf(0) }
     var inputError by rememberSaveable { mutableStateOf<String?>(null) }
     var favoriteLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickingFavoriteLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var favoriteCandidate by remember { mutableStateOf<PlaceSelection?>(null) }
     val recentPrefs = remember {
         context.getSharedPreferences("safe_path_destinations", android.content.Context.MODE_PRIVATE)
     }
@@ -201,8 +211,9 @@ fun HomeScreen(
         if (destination.hasCoordinates()) GeoPoint(destination.latitude!!, destination.longitude!!)
         else null
 
-    LaunchedEffect(destination.name, isDestinationSearchOpen) {
-        homeViewModel.searchPlaces(destination.name, isDestinationSearchOpen, currentLocation)
+    val searchQuery = if (activeTab == "origin") origin.name else destination.name
+    LaunchedEffect(searchQuery, isDestinationSearchOpen) {
+        homeViewModel.searchPlaces(searchQuery, isDestinationSearchOpen, currentLocation)
     }
 
     // 출발지·목적지 변경 시 미리보기 경로를 다시 조회한다.
@@ -302,26 +313,25 @@ fun HomeScreen(
                         )
                         .filterNot { it.first == activeRoute?.geoJsonLineString }
                 else emptyList(),
-            onMapClick = { point ->
-                val latStr = String.format(java.util.Locale.US, "%.4f", point.latitude)
-                val lngStr = String.format(java.util.Locale.US, "%.4f", point.longitude)
-                val selectedPlace =
-                    PlaceSelection("선택한 장소 ($latStr, $lngStr)", point.latitude, point.longitude)
+            onMapClick =
+                if (stage == "search") { point ->
+                    val latStr = String.format(java.util.Locale.US, "%.4f", point.latitude)
+                    val lngStr = String.format(java.util.Locale.US, "%.4f", point.longitude)
+                    val selectedPlace =
+                        PlaceSelection("선택한 장소 ($latStr, $lngStr)", point.latitude, point.longitude)
 
-                if (activeTab == "origin") {
-
-                    onOriginChanged(selectedPlace)
-                    activeTab = "destination"
-                    Toast.makeText(context, "출발지가 설정되었습니다. 이제 도착지를 지정해 주세요.", Toast.LENGTH_SHORT)
-                        .show()
-                } else {
-
-                    onDestinationChanged(selectedPlace)
-                    destinationConfirmation++
-                    isDestinationSearchOpen = false
-                    keyboardController?.hide()
-                }
-            },
+                    if (activeTab == "origin") {
+                        onOriginChanged(selectedPlace)
+                        activeTab = "destination"
+                        Toast.makeText(context, "출발지가 설정되었습니다. 이제 도착지를 지정해 주세요.", Toast.LENGTH_SHORT)
+                            .show()
+                    } else {
+                        onDestinationChanged(selectedPlace)
+                        destinationConfirmation++
+                        isDestinationSearchOpen = false
+                        keyboardController?.hide()
+                    }
+                } else null,
             modifier = Modifier.fillMaxSize(),
         )
         if (stage == "search")
@@ -337,12 +347,15 @@ fun HomeScreen(
                 activeTab = activeTab,
                 onActiveTabChanged = {
                     activeTab = it
-                    isDestinationSearchOpen = it == "destination"
+                    isDestinationSearchOpen = true
                 },
                 onOriginChanged = {
                     onOriginChanged(it)
                     if (it.hasCoordinates() && !destination.hasCoordinates()) {
                         activeTab = "destination"
+                    } else if (!it.hasCoordinates()) {
+                        activeTab = "origin"
+                        isDestinationSearchOpen = true
                     }
                 },
                 onDestinationChanged = {
@@ -395,25 +408,37 @@ fun HomeScreen(
 
         if (isDestinationSearchOpen) {
             DestinationSearchPanel(
-                query = destination.name,
+                query = searchQuery,
                 places = placeSearchResults,
                 isLoading = isPlaceSearchLoading,
                 errorMessage = placeSearchError,
-                onQueryChanged = { query -> onDestinationChanged(PlaceSelection(name = query)) },
+                onQueryChanged = { query ->
+                    if (activeTab == "origin") onOriginChanged(PlaceSelection(name = query))
+                    else onDestinationChanged(PlaceSelection(name = query))
+                },
                 onPlaceSelected = { place ->
-                    destinationConfirmation++
-
-                    onDestinationChanged(
-                        PlaceSelection(
-                            name = place.name,
-                            latitude = place.latitude,
-                            longitude = place.longitude,
-                        )
+                    val selected = PlaceSelection(
+                        name = place.name,
+                        latitude = place.latitude,
+                        longitude = place.longitude,
                     )
+                    val targetFavorite = pickingFavoriteLabel
+                    if (targetFavorite != null) {
+                        favoriteCandidate = selected
+                        favoriteLabel = targetFavorite
+                        pickingFavoriteLabel = null
+                    } else if (activeTab == "origin") {
+                        onOriginChanged(selected)
+                        if (!destination.hasCoordinates()) activeTab = "destination"
+                    } else {
+                        destinationConfirmation++
+                        onDestinationChanged(selected)
+                    }
                     isDestinationSearchOpen = false
                     keyboardController?.hide()
                 },
                 onDismiss = {
+                    pickingFavoriteLabel = null
                     isDestinationSearchOpen = false
                     keyboardController?.hide()
                 },
@@ -602,9 +627,11 @@ fun HomeScreen(
                                         if (favorite != null) {
                                             onDestinationChanged(favorite)
                                             destinationConfirmation++
-                                        } else if (destination.hasCoordinates())
+                                        } else if (destination.hasCoordinates()) {
+                                            favoriteCandidate = destination
                                             favoriteLabel = label
-                                        else {
+                                        } else {
+                                            pickingFavoriteLabel = label
                                             activeTab = "destination"
                                             isDestinationSearchOpen = true
                                         }
@@ -617,8 +644,14 @@ fun HomeScreen(
                                 modifier = Modifier.weight(1f),
                                 outlined = true,
                                 onClick = {
-                                    if (destination.hasCoordinates()) favoriteLabel = "집"
-                                    else isDestinationSearchOpen = true
+                                    if (destination.hasCoordinates()) {
+                                        favoriteCandidate = destination
+                                        favoriteLabel = "집"
+                                    } else {
+                                        pickingFavoriteLabel = "집"
+                                        activeTab = "destination"
+                                        isDestinationSearchOpen = true
+                                    }
                                 },
                             )
                         }
@@ -628,13 +661,17 @@ fun HomeScreen(
         }
 
         favoriteLabel?.let { label ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { favoriteLabel = null },
+            val targetPlace = favoriteCandidate ?: destination
+            if (!targetPlace.hasCoordinates()) {
+                favoriteLabel = null
+                favoriteCandidate = null
+            } else androidx.compose.material3.AlertDialog(
+                onDismissRequest = { favoriteLabel = null; favoriteCandidate = null },
                 title = { Text("즐겨찾기 저장") },
                 text = {
                     Column {
-                        Text("${destination.name}을 즐겨찾기로 저장할까요?")
-                        Row {
+                        Text("${targetPlace.name}을 즐겨찾기로 저장할까요?")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("집", "학교").forEach { option ->
                                 OutlinedButton(
                                     shape = MaterialTheme.shapes.small,
@@ -656,13 +693,14 @@ fun HomeScreen(
                                     "favorite_$label",
                                     org.json
                                         .JSONObject()
-                                        .put("name", destination.name)
-                                        .put("lat", destination.latitude)
-                                        .put("lng", destination.longitude)
+                                        .put("name", targetPlace.name)
+                                        .put("lat", targetPlace.latitude)
+                                        .put("lng", targetPlace.longitude)
                                         .toString(),
                                 )
                                 .apply()
                             favoriteLabel = null
+                            favoriteCandidate = null
                         },
                     ) {
                         Text("$label 저장")
@@ -671,7 +709,7 @@ fun HomeScreen(
                 dismissButton = {
                     androidx.compose.material3.TextButton(
                         shape = MaterialTheme.shapes.small,
-                        onClick = { favoriteLabel = null },
+                        onClick = { favoriteLabel = null; favoriteCandidate = null },
                     ) {
                         Text("취소")
                     }
@@ -717,14 +755,25 @@ fun HomeScreen(
                     Button(onClick = {
                         endPin = ""; endPinError = false
                         val alias = com.example.safepath_test1.session.JourneyEndAuth.biometricKeyAlias
-                        val activity = context as? android.app.Activity
+                        val activity = context.findHostActivity()
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && alias != null && activity != null) {
                             val challenge = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
                             endAuthenticating = true
-                            endAuthenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(activity, alias, challenge,
+                            endAuthenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(
+                                activity,
+                                alias,
+                                challenge,
                                 onSigned = { if (endAuthenticationScopeActive.get()) { endAuthenticating = false; onJourneyEnd() } },
-                                onFallback = { if (endAuthenticationScopeActive.get()) { endAuthenticating = false; showSessionRecoveryEnd = true } })
-                        } else if (com.example.safepath_test1.session.JourneyEndAuth.isAvailable) showJourneyEnd = true
+                                onFallback = {
+                                    if (endAuthenticationScopeActive.get()) {
+                                        endAuthenticating = false
+                                        if (com.example.safepath_test1.session.JourneyEndAuth.hasPin) showJourneyEnd = true
+                                        else showSessionRecoveryEnd = true
+                                    }
+                                },
+                                onCancel = { if (endAuthenticationScopeActive.get()) endAuthenticating = false },
+                            )
+                        } else if (com.example.safepath_test1.session.JourneyEndAuth.hasPin) showJourneyEnd = true
                         else showSessionRecoveryEnd = true
                     }, enabled = !journeyPending && !endAuthenticating, modifier = Modifier.fillMaxWidth()) { Text("안전귀가 종료") }
                 }
@@ -733,36 +782,83 @@ fun HomeScreen(
         if (showSessionRecoveryEnd) androidx.compose.material3.AlertDialog(
             onDismissRequest = { showSessionRecoveryEnd = false },
             title = { Text("귀가 세션 종료") },
-            text = { Text("기기 화면 잠금을 확인한 뒤 안전귀가를 종료할 수 있어요.") },
+            text = {
+                val manager = context.getSystemService(android.app.KeyguardManager::class.java)
+                val isDeviceSecure = manager?.isDeviceSecure == true
+                Text(
+                    if (isDeviceSecure) "기기 화면 잠금을 확인한 뒤 안전귀가를 종료할 수 있어요."
+                    else "기기에 화면 잠금이 설정되어 있지 않아 바로 안전귀가를 종료할 수 있어요."
+                )
+            },
             confirmButton = { androidx.compose.material3.TextButton(enabled = !journeyPending, onClick = {
                 val manager = context.getSystemService(android.app.KeyguardManager::class.java)
+                val isDeviceSecure = manager?.isDeviceSecure == true
+                if (!isDeviceSecure) {
+                    showSessionRecoveryEnd = false
+                    onJourneyEnd()
+                    return@TextButton
+                }
+                @Suppress("DEPRECATION")
                 val intent = manager?.createConfirmDeviceCredentialIntent("안전귀가 종료", "화면 잠금을 확인해 주세요")
-                if (intent == null) Toast.makeText(context, "기기 설정에서 화면 잠금을 먼저 설정해 주세요.", Toast.LENGTH_LONG).show()
-                else { showSessionRecoveryEnd = false; recoveryLauncher.launch(intent) }
+                if (intent == null) {
+                    showSessionRecoveryEnd = false
+                    onJourneyEnd()
+                } else {
+                    showSessionRecoveryEnd = false
+                    recoveryLauncher.launch(intent)
+                }
             }) { Text("본인 확인") } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { showSessionRecoveryEnd = false }) { Text("취소") } },
         )
-        if (showJourneyEnd) androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showJourneyEnd = false },
-            title = { Text("안전귀가 종료") },
-            text = {
-                Column {
-                androidx.compose.material3.OutlinedTextField(
-                    value = endPin,
-                    onValueChange = { endPin = it.filter(Char::isDigit).take(4); endPinError = false },
-                    label = { Text("종료 비밀번호 4자리") },
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
-                    isError = endPinError,
-                )
-                if (endPinError) Text(if (endPinFailures >= 5) "비밀번호가 5회 이상 일치하지 않았습니다. 다시 확인해 주세요." else "비밀번호가 일치하지 않습니다. ($endPinFailures/5)")
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton(enabled = !journeyPending && endPin.length == 4, onClick = {
-                if (com.example.safepath_test1.session.JourneyEndAuth.verifyEndPin(endPin)) { showJourneyEnd = false; endPin = ""; endPinFailures = 0; onJourneyEnd() } else { endPinFailures++; endPinError = true }
-            }) { Text("종료") } },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { showJourneyEnd = false }) { Text("취소") } },
-        )
+        if (showJourneyEnd) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            val lockedOut = endPinLockoutUntil > nowMs
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showJourneyEnd = false },
+                title = { Text("안전귀가 종료") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = endPin,
+                            onValueChange = { endPin = it.filter(Char::isDigit).take(4); endPinError = false },
+                            label = { Text("종료 비밀번호 4자리") },
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                            isError = endPinError,
+                            enabled = !lockedOut,
+                        )
+                        if (lockedOut) {
+                            Text("비밀번호를 여러 번 잘못 입력했습니다. 잠시 후 다시 시도하거나 기기 본인 확인으로 종료해 주세요.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        } else if (endPinError) {
+                            Text(
+                                if (endPinFailures >= 5) "비밀번호가 5회 이상 일치하지 않았습니다. 기기 본인 확인으로 종료할 수 있어요."
+                                else "비밀번호가 일치하지 않습니다. ($endPinFailures/5)",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (endPinFailures >= 3) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                showJourneyEnd = false
+                                showSessionRecoveryEnd = true
+                            }) { Text("비밀번호를 잊으셨나요? 기기 본인 확인") }
+                        }
+                    }
+                },
+                confirmButton = { androidx.compose.material3.TextButton(enabled = !journeyPending && !lockedOut && endPin.length == 4, onClick = {
+                    if (com.example.safepath_test1.session.JourneyEndAuth.verifyEndPin(endPin)) {
+                        showJourneyEnd = false; endPin = ""; endPinFailures = 0; endPinLockoutUntil = 0L; onJourneyEnd()
+                    } else {
+                        endPinFailures++
+                        endPinError = true
+                        if (endPinFailures >= 5) {
+                            endPinLockoutUntil = android.os.SystemClock.elapsedRealtime() + 30_000L
+                        }
+                    }
+                }) { Text("종료") } },
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { showJourneyEnd = false }) { Text("취소") } },
+            )
+        }
         MapSideControls(
             modifier =
                 Modifier.align(Alignment.TopEnd)
@@ -776,4 +872,10 @@ fun HomeScreen(
             onRetryFacilities = { facilityRetry++ },
         )
     }
+}
+
+private tailrec fun android.content.Context.findHostActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

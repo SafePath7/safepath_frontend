@@ -222,7 +222,7 @@ internal fun DestinationSearchPanel(
                         Spacer(Modifier.width(10.dp))
                         Text("카카오에서 장소를 검색하고 있습니다.", color = TextMuted, fontSize = 12.sp)
                     }
-                errorMessage != null -> SearchMessage(errorMessage, color = DestRed)
+                errorMessage != null -> SearchMessage(errorMessage, color = com.example.safepath_test1.ui.theme.DangerRed)
                 places.isEmpty() -> SearchMessage("검색 결과가 없습니다.")
                 else ->
                     LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {

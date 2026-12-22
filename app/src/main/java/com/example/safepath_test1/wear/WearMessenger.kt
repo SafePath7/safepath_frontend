@@ -228,6 +228,8 @@ internal object WearMessenger {
             cancelSosNotification(context)
             sendRelease(context)
         }
+        WearMapImageSender.reset()
+        releaseVoiceDecoder()
         send(context, StatusStates.IDLE)
     }
 

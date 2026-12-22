@@ -97,7 +97,7 @@ internal class VoiceAacDecoder {
     private val info = MediaCodec.BufferInfo()
 
     fun decode(adts: ByteArray): ByteArray {
-        val frames = splitAdtsFrames(adts)
+        val frames = splitAdtsFrames(adts).filter { it.sampleRateHz > 0 && it.channels > 0 }
         if (frames.isEmpty()) return ByteArray(0)
         val decoder = ensureCodec(frames.first())
         val out = ByteArrayOutputStream(frames.size * 2_048)

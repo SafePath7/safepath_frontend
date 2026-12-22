@@ -120,23 +120,40 @@ fun SettingsScreen(
                     title = "위치 권한",
                     value = if (hasLocationPermission) "허용됨" else "허용 필요",
                 ) {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", context.packageName, null)
-                        }
-                    )
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
+                        )
+                    }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppBorder)
                 VoiceProfileSettings()
                 SettingsLinkRow("마이크 권한", "위험 음성·음향 감지에 사용") {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null),
+                            )
+                        )
+                    }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppBorder)
                 SettingsLinkRow("알림 권한", "귀가 상태·위험 확인 알림에 사용") {
-                    context.startActivity(
-                        if (android.os.Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                    )
+                    runCatching {
+                        context.startActivity(
+                            if (android.os.Build.VERSION.SDK_INT >= 26)
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            else
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                )
+                        )
+                    }
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = AppBorder)
                 SettingsLinkRow("데이터 이용 안내", "보기") { showDataUsage = true }
@@ -152,7 +169,7 @@ fun SettingsScreen(
             title = { Text("데이터 이용 안내") },
             text = {
                 Text(
-                    "기존 보호자와 설정 정보는 이 기기에 저장됩니다. 친구 요청을 보내면 이름·연락처·요청 상태가 Firebase 서버에서 처리되고 카카오톡에서 직접 선택한 대상에게 요청 링크를 공유합니다. 링크 수락 시 Google 계정으로 로그인하며 연결된 친구 목록은 서버에 저장됩니다. 장소 검색어와 중심 좌표는 Kakao에, 출발지·도착지 좌표와 지도 조회 범위는 SafePath 서버에 전송됩니다. Google 로그인 시 계정 인증 정보는 Google과 Firebase에서 처리됩니다. 안전귀가 중에는 위치가 서버로 전송되며 위치 조회 권한이 있는 선택된 보호자가 볼 수 있습니다. 공유 시트로 보내는 위치는 사용자가 직접 대상을 선택합니다."
+                    "계정 인증 정보는 Google과 Firebase에서 처리되며, 회원 정보·보호자 관계·귀가 세션 및 알림 정보는 SafePath 서버에 저장됩니다. 친구 초대 링크는 카카오톡 또는 공유 화면에서 직접 선택한 대상에게 전달됩니다. 장소 검색어와 중심 좌표는 Kakao에, 출발지·도착지 좌표와 지도 조회 범위는 SafePath 서버에 전송됩니다. 안전귀가 중에는 실시간 위치가 서버로 전송되어 위치 조회 권한이 있는 선택된 보호자가 확인할 수 있습니다. 위험 감지 기능을 켜거나 목소리 프로필을 등록한 경우, 3초 음성·움직임 센서·위치 또는 10초 등록 음성이 AI 분석 서버로 전송되며 설정에서 음성 프로필을 언제든 삭제할 수 있습니다."
                 )
             },
             confirmButton = { TextButton(onClick = { showDataUsage = false }) { Text("확인") } },

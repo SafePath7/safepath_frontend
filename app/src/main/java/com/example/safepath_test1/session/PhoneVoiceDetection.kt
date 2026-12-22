@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType
 import okhttp3.MultipartBody
@@ -98,13 +99,16 @@ internal suspend fun detectPhoneVoice(context: Context, uid: String, session: St
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Phone microphone unavailable" }
             recorder.startRecording()
             val chunk = ByteArray(VOICE_BYTES_PER_SECOND)
+            // Read in ~200ms slices (even byte count for 16-bit PCM) so coroutine cancellation exits promptly.
+            val readSliceBytes = (VOICE_BYTES_PER_SECOND / 5) and 1.inv()
             val window = VoiceWindowBuffer()
             var sequence = 0L
             while (true) {
                 var offset = 0
                 while (offset < chunk.size) {
                     ensureActive()
-                    val read = recorder.read(chunk, offset, chunk.size - offset)
+                    val toRead = minOf(readSliceBytes, chunk.size - offset)
+                    val read = recorder.read(chunk, offset, toRead)
                     check(read > 0) { "Phone microphone read failed: $read" }
                     offset += read
                 }
@@ -122,52 +126,54 @@ internal suspend fun detectPhoneVoice(context: Context, uid: String, session: St
     val textType = MediaType.parse("text/plain")
     val wavType = MediaType.parse("audio/wav")
     var riskEventId: Long? = null
-    for (frame in frames) {
-        if (auth.currentUser?.uid != uid) break
-        if (System.currentTimeMillis() - frame.capturedAt > 5_000L) continue
-        val file = MultipartBody.Part.createFormData(
-            "file", "voice_${frame.capturedAt}.wav",
-            RequestBody.create(wavType, pcm16ToWav(frame.pcm)),
-        )
-        suspend fun send(refresh: Boolean): PhoneVoiceResult? {
-            val token = user.getIdToken(refresh).await().token ?: return null
-            if (!canUsePhoneMicrophone(context) || !isCurrentRecordingSession(context, uid, session)) return null
-            val confirmedEventId = confirmedRecordingEvent(context, uid, session)
-            return api.analyze(
-                "Bearer $token", file, RequestBody.create(textType, session),
-                RequestBody.create(textType, frame.sequence.toString()),
-                RequestBody.create(textType, frame.capturedAt.toString()),
-                confirmedEventId?.let { RequestBody.create(textType, "1") },
-                confirmedEventId?.let { RequestBody.create(textType, it.toString()) },
+    withContext(Dispatchers.IO) {
+        for (frame in frames) {
+            if (auth.currentUser?.uid != uid) break
+            if (System.currentTimeMillis() - frame.capturedAt > 5_000L) continue
+            val file = MultipartBody.Part.createFormData(
+                "file", "voice_${frame.capturedAt}.wav",
+                RequestBody.create(wavType, pcm16ToWav(frame.pcm)),
             )
-        }
-        try {
-            val result = try {
-                send(false)
-            } catch (error: HttpException) {
-                if (error.code() != 401) throw error
-                send(true)
+            suspend fun send(refresh: Boolean): PhoneVoiceResult? {
+                val token = user.getIdToken(refresh).await().token ?: return null
+                if (!canUsePhoneMicrophone(context) || !isCurrentRecordingSession(context, uid, session)) return null
+                val confirmedEventId = confirmedRecordingEvent(context, uid, session)
+                return api.analyze(
+                    "Bearer $token", file, RequestBody.create(textType, session),
+                    RequestBody.create(textType, frame.sequence.toString()),
+                    RequestBody.create(textType, frame.capturedAt.toString()),
+                    confirmedEventId?.let { RequestBody.create(textType, "1") },
+                    confirmedEventId?.let { RequestBody.create(textType, it.toString()) },
+                )
             }
-            if (auth.currentUser?.uid == uid && result != null &&
-                result.sessionId == session && result.capturedAt == frame.capturedAt
-            ) {
-                val status = when {
-                    result.mode == "dummy" || result.isDanger == null -> "UNAVAILABLE"
-                    result.isDanger && result.eventId != null -> {
-                        riskEventId = result.eventId
-                        "RISK_SUSPECTED"
-                    }
-                    result.isDanger -> "UNAVAILABLE"
-                    else -> "SAFE"
+            try {
+                val result = try {
+                    send(false)
+                } catch (error: HttpException) {
+                    if (error.code() != 401) throw error
+                    send(true)
                 }
-                phoneVoiceState.value = PhoneVoiceState(uid, session, status, riskEventId)
+                if (auth.currentUser?.uid == uid && result != null &&
+                    result.sessionId == session && result.capturedAt == frame.capturedAt
+                ) {
+                    val status = when {
+                        result.mode == "dummy" || result.isDanger == null -> "UNAVAILABLE"
+                        result.isDanger && result.eventId != null -> {
+                            riskEventId = result.eventId
+                            "RISK_SUSPECTED"
+                        }
+                        result.isDanger -> "UNAVAILABLE"
+                        else -> "SAFE"
+                    }
+                    phoneVoiceState.value = PhoneVoiceState(uid, session, status, riskEventId)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                phoneVoiceState.value = PhoneVoiceState(uid, session, "UNAVAILABLE", riskEventId)
+                Log.w("PhoneVoiceDetection", "AI voice analysis request failed", error)
+                delay(2_000L)
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            phoneVoiceState.value = PhoneVoiceState(uid, session, "UNAVAILABLE", riskEventId)
-            Log.w("PhoneVoiceDetection", "AI voice analysis request failed", error)
-            delay(2_000L)
         }
     }
     frames.cancel()

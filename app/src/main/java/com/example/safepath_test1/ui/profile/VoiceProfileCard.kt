@@ -30,26 +30,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.safepath_test1.R
+import com.example.safepath_test1.api.AiRepository
 import com.example.safepath_test1.api.BackendRepository
-import com.example.safepath_test1.api.checkedAccountBaseUrl
-import com.example.safepath_test1.BuildConfig
 import com.example.safepath_test1.ui.theme.TextMuted
-import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody
-import org.json.JSONObject
+import kotlinx.coroutines.launch
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 private const val RecordingSeconds = 10
 
@@ -135,29 +122,16 @@ internal fun VoiceProfileCard() {
         } else {
             recordingDialog = false
             busy = true
+            recordingFile = null
             scope.launch {
                 try {
-                    val base = checkedAccountBaseUrl(context.getString(R.string.safepath_ai_base_url), BuildConfig.DEBUG)
-                    val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
-                    val token = user.getIdToken(false).await().token ?: error("로그인을 확인해 주세요.")
-                    val result = withContext(Dispatchers.IO) {
-                        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-                            .addFormDataPart("file", "voice.m4a", RequestBody.create(MediaType.parse("audio/mp4"), file)).build()
-                        val request = Request.Builder().url(base.trimEnd('/') + "/api/ai/voice-profiles")
-                            .header("Authorization", "Bearer $token").post(body).build()
-                        OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
-                            val json = response.body()?.string().orEmpty()
-                            if (!response.isSuccessful) error("등록 실패 (서버 응답 ${response.code()}). 녹음을 확인하고 다시 시도해 주세요.")
-                            JSONObject(json).optString("saved_to")
-                        }
-                    }
-                    check(FirebaseAuth.getInstance().currentUser?.uid == user.uid) { "로그인 계정이 변경되었습니다." }
+                    val result = AiRepository(context).uploadVoiceProfile(file)
                     check(result == "backend:created" || result == "backend:updated") { "서버에 목소리 정보가 저장되지 않았습니다." }
                     registered = true
                     message = "목소리 정보가 저장되었습니다."
                 } catch (error: CancellationException) { throw error }
                 catch (error: Exception) { message = error.message ?: "등록하지 못했습니다." }
-                finally { file.delete(); recordingFile = null; busy = false }
+                finally { file.delete(); busy = false }
             }
         }
     }

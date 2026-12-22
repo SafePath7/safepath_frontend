@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.util.Log
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +89,73 @@ private data class FacilitySnapshot(
 private const val MaxCctvLabels = 2_000
 private const val MaxStreetlightLabels = 4_000
 
+private object MapAssetCache {
+    private val facilityStyles = java.util.concurrent.ConcurrentHashMap<String, LabelStyles>()
+    private val locationBitmaps = java.util.concurrent.ConcurrentHashMap<Boolean, Bitmap>()
+    private val positionBitmaps = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    private val tagBitmaps = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    private val dotBitmaps = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    fun facilityStyle(context: android.content.Context, assetName: String): LabelStyles? =
+        facilityStyles[assetName] ?: runCatching {
+            val bitmap = context.assets.open(assetName).use { stream ->
+                requireNotNull(BitmapFactory.decodeStream(stream)) { "Cannot decode facility marker" }
+            }
+            val scaled = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
+            if (scaled !== bitmap) bitmap.recycle()
+            LabelStyles.from(LabelStyle.from(scaled).setAnchorPoint(0.5f, 0.95f).setZoomLevel(14)).also {
+                facilityStyles.putIfAbsent(assetName, it)
+            }
+        }.onFailure { Log.w(MapTag, "Failed to decode marker asset $assetName", it) }.getOrNull()
+
+    fun locationBitmap(context: android.content.Context, destination: Boolean): Bitmap? =
+        locationBitmaps[destination] ?: runCatching {
+            val source = context.assets.open("location_destination_markers.png").use {
+                requireNotNull(BitmapFactory.decodeStream(it)) { "Cannot decode location marker" }
+            }
+            val left = if (destination) 0.54f else 0.10f
+            val top = if (destination) 0.06f else 0.12f
+            val right = if (destination) 0.83f else 0.49f
+            val bottom = if (destination) 0.98f else 0.94f
+            val x = (source.width * left).toInt()
+            val y = (source.height * top).toInt()
+            val cropped = Bitmap.createBitmap(
+                source, x, y,
+                ((source.width * right).toInt() - x).coerceAtLeast(1),
+                ((source.height * bottom).toInt() - y).coerceAtLeast(1),
+            )
+            val density = context.applicationContext.resources.displayMetrics.density
+            val height = ((if (destination) 36 else 28) * density).toInt().coerceAtLeast(1)
+            val width = (height.toFloat() * cropped.width / cropped.height).toInt().coerceAtLeast(1)
+            val result = Bitmap.createScaledBitmap(cropped, width, height, true)
+            if (cropped !== result && cropped !== source) cropped.recycle()
+            if (source !== result) source.recycle()
+            locationBitmaps.putIfAbsent(destination, result) ?: result
+        }.onFailure { Log.w(MapTag, "Failed to decode location marker", it) }.getOrNull()
+
+    fun positionBitmap(density: Float, hexColor: String): Bitmap {
+        val key = "${(density * 10).toInt()}:$hexColor"
+        return positionBitmaps.getOrPut(key) { journeyPositionBitmap(density, hexColor) }
+    }
+
+    fun tagBitmap(label: String, color: Int): Bitmap =
+        tagBitmaps.getOrPut("$label:$color") {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28f }
+            val width = paint.measureText(label).toInt() + 20
+            Bitmap.createBitmap(width, 46, Bitmap.Config.ARGB_8888).also { bitmap ->
+                Canvas(bitmap).apply {
+                    paint.color = color
+                    drawRoundRect(0f, 0f, width.toFloat(), 46f, 12f, 12f, paint)
+                    paint.color = Color.WHITE
+                    drawText(label, 10f, 33f, paint)
+                }
+            }
+        }
+
+    fun dotBitmap(size: Int, fillColor: Int, strokeWidth: Int): Bitmap =
+        dotBitmaps.getOrPut("$size:$fillColor:$strokeWidth") { createDotBitmap(size, fillColor, strokeWidth) }
+}
+
 @Composable
 fun SafePathKakaoMapView(
     currentLocation: GeoPoint?,
@@ -123,9 +191,10 @@ fun SafePathKakaoMapView(
     val latestFallback by rememberUpdatedState(viewerLocation ?: originPoint)
     val latestDestination by rememberUpdatedState(destinationPoint)
     val latestFacilityStatus by rememberUpdatedState(onFacilityStatus)
-    val mapView = remember(context) { MapView(context) }
+    val mapView = remember(context, lifecycleOwner) { MapView(context) }
     val mapBackend = remember(context) { com.example.safepath_test1.api.MapBackend(context) }
     var kakaoMap by remember { mutableStateOf<KakaoMap?>(null) }
+    var mapError by remember { mutableStateOf<String?>(null) }
     var hasCentered by remember { mutableStateOf(false) }
     var lastRecenterToken by remember { mutableIntStateOf(recenterToken) }
     var settledCamera by remember { mutableStateOf<com.kakao.vectormap.camera.CameraPosition?>(null) }
@@ -178,6 +247,7 @@ fun SafePathKakaoMapView(
 
                 override fun onMapError(error: Exception) {
                     Log.e(MapTag, "Kakao map failed to start", error)
+                    mapError = "지도를 불러오지 못했습니다. 네트워크와 지도 설정을 확인해 주세요."
                 }
             },
             object : KakaoMapReadyCallback() {
@@ -189,6 +259,7 @@ fun SafePathKakaoMapView(
                 override fun getZoomLevel(): Int = 16
 
                 override fun onMapReady(map: KakaoMap) {
+                    mapError = null
                     kakaoMap = map
                     map.setOnCameraMoveStartListener { _, gesture ->
                         if (gesture != GestureType.Unknown) browsingMap = true
@@ -209,7 +280,20 @@ fun SafePathKakaoMapView(
         }
     }
 
-    AndroidView(factory = { mapView }, modifier = modifier.onSizeChanged { mapSize = it })
+    androidx.compose.foundation.layout.Box(modifier = modifier) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize().onSizeChanged { mapSize = it },
+        )
+        mapError?.let { message ->
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                androidx.compose.material3.Text(message)
+            }
+        }
+    }
 
     LaunchedEffect(kakaoMap, mapSize, fitRouteInView, routeLineGeoJson, travelledRouteGeoJson) {
         val map = kakaoMap ?: return@LaunchedEffect
@@ -252,9 +336,10 @@ fun SafePathKakaoMapView(
                 ?: return@LaunchedEffect
         layer.removeAll()
         if (hasLocationPermission && currentLocation != null) {
+            val density = context.applicationContext.resources.displayMetrics.density
             layer.addLabel(
                 LabelOptions.from(LatLng.from(currentLocation.latitude, currentLocation.longitude))
-                    .setStyles(journeyPositionBitmap(context.resources.displayMetrics.density, currentMarkerColor))
+                    .setStyles(MapAssetCache.positionBitmap(density, currentMarkerColor))
             )
         }
     }
@@ -267,30 +352,15 @@ fun SafePathKakaoMapView(
                 ?: manager.addLayer(LabelLayerOptions.from(DestinationLayerId).setZOrder(8_000))
                 ?: return@LaunchedEffect
         layer.removeAll()
-        fun marker(point: GeoPoint, label: String, color: Int) {
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 28f }
-            val width = paint.measureText(label).toInt() + 20
-            val bitmap = Bitmap.createBitmap(width, 46, Bitmap.Config.ARGB_8888)
-            Canvas(bitmap).apply {
-                paint.color = color
-                drawRoundRect(0f, 0f, width.toFloat(), 46f, 12f, 12f, paint)
-                paint.color = Color.WHITE
-                drawText(label, 10f, 33f, paint)
-            }
-            layer.addLabel(LabelOptions.from(LatLng.from(point.latitude, point.longitude)).setStyles(bitmap))
+        originPoint?.let {
+            layer.addLabel(LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(MapAssetCache.tagBitmap("출발지", Color.DKGRAY)))
         }
-        originPoint?.let { marker(it, "출발지", Color.DKGRAY) }
-        viewerLocation?.let { marker(it, "내 위치", Color.rgb(36, 94, 175)) }
-        if (originPoint != null && destinationPoint != null) {
-            layer.addLabel(LabelOptions.from(LatLng.from(destinationPoint.latitude, destinationPoint.longitude))
-                .setStyles(locationMarkerBitmap(context, true)))
-            return@LaunchedEffect
+        viewerLocation?.let {
+            layer.addLabel(LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(MapAssetCache.tagBitmap("내 위치", Color.rgb(36, 94, 175))))
         }
         destinationPoint?.let { point ->
-            layer.addLabel(
-                LabelOptions.from(LatLng.from(point.latitude, point.longitude))
-                    .setStyles(locationMarkerBitmap(context, true))
-            )
+            val bitmap = MapAssetCache.locationBitmap(context, true) ?: MapAssetCache.dotBitmap(32, Color.parseColor(JourneyRouteColor), 3)
+            layer.addLabel(LabelOptions.from(LatLng.from(point.latitude, point.longitude)).setStyles(bitmap))
         }
     }
 
@@ -341,8 +411,12 @@ fun SafePathKakaoMapView(
         layers.forEach { (_, layer, _) -> layer.removeAll() }
         otherLayer?.removeAll()
         layers.forEach { (type, layer, icon) ->
-            val style = facilityMarkerStyle(context, icon)
-            val labels = facilities.asSequence().filter { facility ->
+            val maxCount = when (type) {
+                com.example.safepath_test1.location.FacilityType.CCTV -> MaxCctvLabels
+                com.example.safepath_test1.location.FacilityType.LIGHT -> MaxStreetlightLabels
+                else -> Int.MAX_VALUE
+            }
+            val matching = facilities.asSequence().filter { facility ->
                 when (type) {
                     com.example.safepath_test1.location.FacilityType.CCTV -> facility.facilityType == "CCTV"
                     com.example.safepath_test1.location.FacilityType.LIGHT -> facility.facilityType == "SECURITY_LIGHT"
@@ -351,20 +425,31 @@ fun SafePathKakaoMapView(
                     com.example.safepath_test1.location.FacilityType.FIRE -> facility.facilityType == "FIRE"
                 }
             }.filter { it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
-                .map { LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(style) }.toList()
-            if (labels.isNotEmpty()) layer.addLodLabels(labels)
+                .take(maxCount)
+                .toList()
+            if (matching.isNotEmpty()) {
+                val style = withContext(Dispatchers.IO) { MapAssetCache.facilityStyle(context, icon) }
+                if (style != null) {
+                    layer.addLodLabels(matching.map { LabelOptions.from(LatLng.from(it.latitude, it.longitude)).setStyles(style) })
+                }
+            }
         }
         // Preserve visibility for every server type, including newly introduced ones.
         val knownTypes = setOf("CCTV", "SECURITY_LIGHT", "EMERGENCY_CALL_BOX", "POLICE", "FIRE")
-        val guardianStoreStyle = facilityMarkerStyle(context, "사랑의 집 지도 핀 아이콘.png")
-        val otherStyle = createDotBitmap(30, Color.parseColor("#666666"), 3)
-        val otherLabels = facilities.filter { it.facilityType !in knownTypes && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
-            .map { facility ->
+        val otherFacilities = facilities.filter { it.facilityType !in knownTypes && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }
+        if (otherFacilities.isNotEmpty()) {
+            val hasGuardianStore = otherFacilities.any { it.facilityType == "SAFETY_GUARDIAN_STORE" }
+            val guardianStoreStyle = if (hasGuardianStore) {
+                withContext(Dispatchers.IO) { MapAssetCache.facilityStyle(context, "사랑의 집 지도 핀 아이콘.png") }
+            } else null
+            val otherStyle = MapAssetCache.dotBitmap(30, Color.parseColor("#666666"), 3)
+            val otherLabels = otherFacilities.map { facility ->
                 val label = LabelOptions.from(LatLng.from(facility.latitude, facility.longitude))
-                if (facility.facilityType == "SAFETY_GUARDIAN_STORE") label.setStyles(guardianStoreStyle)
+                if (facility.facilityType == "SAFETY_GUARDIAN_STORE" && guardianStoreStyle != null) label.setStyles(guardianStoreStyle)
                 else label.setStyles(otherStyle)
             }
-        if (otherLabels.isNotEmpty()) otherLayer?.addLodLabels(otherLabels)
+            otherLayer?.addLodLabels(otherLabels)
+        }
 
         val clusterLabels = result.clusters.orEmpty().mapNotNull { cluster ->
             if (cluster.latitude !in -90.0..90.0 || cluster.longitude !in -180.0..180.0 || cluster.count <= 0) {
@@ -439,24 +524,6 @@ private fun journeyPositionBitmap(density: Float, hexColor: String): Bitmap {
     return bitmap
 }
 
-private fun locationMarkerBitmap(context: android.content.Context, destination: Boolean): Bitmap {
-    val source = context.assets.open("location_destination_markers.png").use { BitmapFactory.decodeStream(it) }
-    val left = if (destination) 0.54f else 0.10f
-    val top = if (destination) 0.06f else 0.12f
-    val right = if (destination) 0.83f else 0.49f
-    val bottom = if (destination) 0.98f else 0.94f
-    val x = (source.width * left).toInt()
-    val y = (source.height * top).toInt()
-    val cropped = Bitmap.createBitmap(source, x, y, (source.width * right).toInt() - x, (source.height * bottom).toInt() - y)
-    val density = context.resources.displayMetrics.density
-    val height = ((if (destination) 36 else 28) * density).toInt()
-    val width = (height.toFloat() * cropped.width / cropped.height).toInt().coerceAtLeast(1)
-    val result = Bitmap.createScaledBitmap(cropped, width, height, true)
-    if (cropped !== result && cropped !== source) cropped.recycle()
-    if (source !== result) source.recycle()
-    return result
-}
-
 private fun parseRoutePoints(geoJson: String?): List<LatLng> {
     if (geoJson.isNullOrBlank()) return emptyList()
     return try {
@@ -474,15 +541,6 @@ private fun parseRoutePoints(geoJson: String?): List<LatLng> {
         Log.e(MapTag, "Failed to parse route GeoJSON", exception)
         emptyList()
     }
-}
-
-private fun facilityMarkerStyle(context: android.content.Context, assetName: String): LabelStyles {
-    val bitmap = context.assets.open(assetName).use { stream ->
-        requireNotNull(BitmapFactory.decodeStream(stream)) { "Cannot decode facility marker" }
-    }
-    val scaled = Bitmap.createScaledBitmap(bitmap, 48, 48, true)
-    if (scaled !== bitmap) bitmap.recycle()
-    return LabelStyles.from(LabelStyle.from(scaled).setAnchorPoint(0.5f, 0.95f).setZoomLevel(14))
 }
 
 private fun createDotBitmap(size: Int, fillColor: Int, strokeWidth: Int): Bitmap {

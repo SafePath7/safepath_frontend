@@ -35,6 +35,7 @@ import com.example.safepath_test1.ui.theme.SafeBlue
 internal fun RouteDeviationScreen(
     remainingSeconds: Int,
     onRetryTimeout: () -> Unit,
+    onDismissAfterError: () -> Unit = {},
     sending: Boolean,
     error: String?,
     onReroute: () -> Unit,
@@ -103,7 +104,12 @@ internal fun RouteDeviationScreen(
                         if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
                         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         if (remainingSeconds == 0 && error != null && !sending) {
-                            Button(onClick = onRetryTimeout) { Text("무응답 전송 다시 시도") }
+                            Button(onClick = onRetryTimeout, modifier = Modifier.fillMaxWidth()) {
+                                Text("무응답 전송 다시 시도")
+                            }
+                            OutlinedButton(onClick = onDismissAfterError, modifier = Modifier.fillMaxWidth()) {
+                                Text("닫기")
+                            }
                         }
                     }
                 }

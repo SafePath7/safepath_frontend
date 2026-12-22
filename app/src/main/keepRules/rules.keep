@@ -1,12 +1,10 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# R8 keep rules automatically combined by AGP for release builds.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Kakao VectorMap SDK (uses JNI / reflection internally)
+-keep class com.kakao.vectormap.** { *; }
+-keep interface com.kakao.vectormap.** { *; }
+
+# Keep Retrofit & Gson API DTOs and interfaces from field/type obfuscation
+-keep class com.example.safepath_test1.api.** { *; }
+-keep interface com.example.safepath_test1.api.** { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations

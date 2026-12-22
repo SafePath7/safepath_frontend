@@ -1,16 +1,25 @@
 package com.example.safepath_test1.api
 
 import android.content.Context
+import com.google.gson.annotations.SerializedName
 import okhttp3.HttpUrl
 import retrofit2.HttpException
 import retrofit2.http.*
 
-data class AccountLogin(val userId: Long?, val status: String)
-data class AccountRegistration(val userId: Long)
-data class AccountProfile(val userId: Long, val name: String, val email: String?, val phoneNumber: String?)
-data class RegistrationBody(val name: String)
-data class ProfileBody(val name: String)
-data class PhoneBody(val phoneNumber: String)
+data class AccountLogin(
+    @SerializedName("userId") val userId: Long?,
+    @SerializedName("status") val status: String,
+)
+data class AccountRegistration(@SerializedName("userId") val userId: Long)
+data class AccountProfile(
+    @SerializedName("userId") val userId: Long,
+    @SerializedName("name") val name: String,
+    @SerializedName("email") val email: String?,
+    @SerializedName("phoneNumber") val phoneNumber: String?,
+)
+data class RegistrationBody(@SerializedName("name") val name: String)
+data class ProfileBody(@SerializedName("name") val name: String)
+data class PhoneBody(@SerializedName("phoneNumber") val phoneNumber: String)
 
 interface AccountApi {
     @POST("api/auth/login") suspend fun login(@Header("Authorization") bearer: String): AccountLogin
@@ -46,7 +55,14 @@ fun accountErrorMessage(error: Throwable): String {
     if (error is kotlinx.coroutines.CancellationException) throw error
     val response = (error as? HttpException)?.response()
     val code = response?.errorBody()?.let { body ->
-        runCatching { org.json.JSONObject(body.source().let { source -> source.request(4097); require(source.buffer().size() <= 4096); source.buffer().clone().readUtf8() }).optString("code") }.getOrNull()
+        runCatching {
+            val source = body.source()
+            source.request(4097)
+            @Suppress("DEPRECATION")
+            val buffer = source.buffer()
+            require(buffer.size() <= 4096)
+            org.json.JSONObject(buffer.clone().readUtf8()).optString("code")
+        }.getOrNull()
     }
     when (code) {
         "SESSION_NOT_FOUND" -> return "활성 귀가 세션을 찾을 수 없습니다."

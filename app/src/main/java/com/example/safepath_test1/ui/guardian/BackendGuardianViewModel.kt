@@ -43,6 +43,7 @@ data class BackendGuardianState(
     val inviteCode: String? = null,
     val acceptedInvite: String? = null,
     val busy: Boolean = false,
+    val refreshing: Boolean = false,
     val error: String? = null,
     val events: List<RiskEventDetail>? = null,
     val eventDetail: RiskEventDetail? = null,
@@ -60,6 +61,7 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
     private val mutableState = MutableStateFlow(BackendGuardianState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
+    private var refreshJob: Job? = null
     private var accountUid: String? = null
     private var pendingFriendsRefresh = false
     private val sessions = application.getSharedPreferences("backend_sessions", Application.MODE_PRIVATE)
@@ -67,6 +69,7 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
         val uid = firebase.currentUser?.uid
         if (uid != accountUid) {
             job?.cancel()
+            refreshJob?.cancel()
             accountUid = uid
             mutableState.value = BackendGuardianState()
             if (uid != null) {
@@ -87,14 +90,30 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
         mutableState.update { it.copy(myId = account.userId, rows = registrations) }
         clearResolvedGuardianNotifications(getApplication(), uid, account.userId, registrations)
         cacheServerGuardians(getApplication(), uid, registrations.filter {
-            it.userId == account.userId && it.status == "ACCEPTED"
+            it.userId == account.userId && it.status == "ACCEPTED" && it.canViewLocation
         }.map { GuardianItem(it.id.toString(), it.guardianName, "보호자", "") })
         var sessionId = sessions.getString(uid, null)
         if (sessionId != null) {
             try { backend.sessionStatus(sessionId) }
             catch (error: HttpException) {
                 if (error.code() != 404) throw error
-                sessions.edit().remove(uid).apply()
+                val app = getApplication<Application>()
+                val channel = sessions.getString("$uid.channel", null)
+                sessions.edit()
+                    .remove(uid)
+                    .remove("$uid.channel")
+                    .remove("$uid.phone_voice")
+                    .remove("$uid.guardians_session")
+                    .remove("$uid.guardian_names")
+                    .apply()
+                com.example.safepath_test1.session.JourneyEndAuth.forget(app, uid, sessionId)
+                com.example.safepath_test1.session.JourneyEndAuth.clear()
+                app.stopService(android.content.Intent(app, com.example.safepath_test1.session.JourneyLocationService::class.java))
+                if (channel != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { com.example.safepath_test1.session.LocationQueue(app).use { it.clear(uid, channel) } }
+                    }
+                }
                 sessionId = null
             }
         }
@@ -128,14 +147,26 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
 
     fun refresh() = perform { load(it) }
     fun refreshFriends() {
-        if (accountUid == null || mutableState.value.busy) {
+        val uid = accountUid
+        if (uid == null || mutableState.value.busy) {
             pendingFriendsRefresh = true
             return
         }
+        if (refreshJob?.isActive == true) return
         pendingFriendsRefresh = false
-        perform { uid ->
-            load(uid)
-            loadFriends(uid)
+        mutableState.update { it.copy(refreshing = true) }
+        refreshJob = viewModelScope.launch {
+            try {
+                load(uid)
+                loadFriends(uid)
+                if (accountUid == uid) mutableState.update { it.copy(error = null) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (accountUid == uid) mutableState.update { it.copy(error = accountErrorMessage(error)) }
+            } finally {
+                if (accountUid == uid) mutableState.update { it.copy(refreshing = false) }
+            }
         }
     }
 
@@ -287,6 +318,7 @@ class BackendGuardianViewModel(application: Application) : AndroidViewModel(appl
     override fun onCleared() {
         auth.removeAuthStateListener(listener)
         job?.cancel()
+        refreshJob?.cancel()
         super.onCleared()
     }
 }
@@ -298,8 +330,10 @@ private fun invitationErrorMessage(error: Exception): String {
             runCatching {
                 val source = body.source()
                 source.request(4097)
-                require(source.buffer().size() <= 4096)
-                org.json.JSONObject(source.buffer().clone().readUtf8()).optString("detail")
+                @Suppress("DEPRECATION")
+                val buffer = source.buffer()
+                require(buffer.size() <= 4096)
+                org.json.JSONObject(buffer.clone().readUtf8()).optString("detail")
             }.getOrNull()
         }
         if (!detail.isNullOrBlank()) return detail

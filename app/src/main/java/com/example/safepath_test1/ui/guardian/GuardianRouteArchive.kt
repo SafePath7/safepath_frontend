@@ -11,19 +11,23 @@ import java.io.File
 import java.util.UUID
 
 internal class GuardianRouteArchive(context: Context, uid: String, sessionId: String) {
+    private val safeSessionDir = runCatching { UUID.fromString(sessionId).toString() }
+        .getOrElse { android.net.Uri.encode(sessionId.take(120)) }
     private val directory = File(
         File(File(context.filesDir, "guardian-routes"), android.net.Uri.encode(uid)),
-        UUID.fromString(sessionId).toString(),
+        safeSessionDir,
     )
 
     suspend fun read(planned: Boolean): List<GeoPoint> = withContext(Dispatchers.IO) {
         val file = storage(planned)
         if (!file.baseFile.exists()) return@withContext emptyList()
-        val points = JSONArray(file.readFully().decodeToString())
-        List(points.length()) { index ->
-            val point = points.getJSONArray(index)
-            GeoPoint(point.getDouble(1), point.getDouble(0))
-        }
+        runCatching {
+            val points = JSONArray(file.readFully().decodeToString())
+            List(points.length()) { index ->
+                val point = points.getJSONArray(index)
+                GeoPoint(point.getDouble(1), point.getDouble(0))
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun save(points: List<GeoPoint>, planned: Boolean) = withContext(Dispatchers.IO) {

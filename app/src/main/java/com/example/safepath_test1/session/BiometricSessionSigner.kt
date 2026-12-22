@@ -56,6 +56,7 @@ object BiometricSessionSigner {
         challenge: ByteArray,
         onSigned: (ByteArray) -> Unit,
         onFallback: () -> Unit,
+        onCancel: () -> Unit = onFallback,
     ): CancellationSignal {
         require(keyAlias.startsWith(PREFIX))
         require(challenge.isNotEmpty())
@@ -63,6 +64,7 @@ object BiometricSessionSigner {
         val completed = AtomicBoolean(false)
         val challengeBytes = challenge.copyOf()
         val fallback = { if (completed.compareAndSet(false, true)) onFallback() }
+        val cancel = { if (completed.compareAndSet(false, true)) onCancel() }
         try {
             check(isAvailable(activity))
             val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
@@ -72,7 +74,7 @@ object BiometricSessionSigner {
                 .setTitle("생체인증")
                 .setSubtitle("안전귀가 요청을 인증합니다")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                .setNegativeButton("취소", activity.mainExecutor) { _, _ -> fallback() }
+                .setNegativeButton("취소", activity.mainExecutor) { _, _ -> cancel() }
                 .build()
             prompt.authenticate(BiometricPrompt.CryptoObject(signature), cancellation, activity.mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
@@ -84,7 +86,15 @@ object BiometricSessionSigner {
                             if (completed.compareAndSet(false, true)) onSigned(signed)
                         } catch (_: Exception) { fallback() }
                     }
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = fallback()
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
+                            errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                        ) {
+                            cancel()
+                        } else {
+                            fallback()
+                        }
+                    }
                 })
         } catch (_: Exception) { fallback() }
         return cancellation

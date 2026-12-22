@@ -77,7 +77,10 @@ internal class ProfileViewModel(application: Application) : AndroidViewModel(app
             catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (isCurrent(expectedUid, expectedGeneration)) mutableState.update {
-                    it.copy(error = accountErrorMessage(error), dialog = null)
+                    it.copy(
+                        error = accountErrorMessage(error),
+                        dialog = if (it.dialog == ProfileDialog.NAME) it.dialog else null,
+                    )
                 }
             } finally {
                 if (isCurrent(expectedUid, expectedGeneration)) mutableState.update { it.copy(busy = false) }

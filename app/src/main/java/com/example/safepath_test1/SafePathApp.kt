@@ -86,13 +86,35 @@ fun SafePathApp() {
     var retry by remember { mutableIntStateOf(0) }
     var membership by remember(firebaseUser?.uid) { mutableStateOf("checking") }
     var membershipError by remember(firebaseUser?.uid) { mutableStateOf<String?>(null) }
+    var loggingOut by remember { mutableStateOf(false) }
+    fun performLogout() {
+        if (loggingOut) return
+        loggingOut = true
+        appScope.launch {
+            try {
+                try { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.w("SafePathFCM", "Could not invalidate token on logout", e) }
+                SessionCleaner.clearLocalState(context)
+                SessionCleaner.clearCredentials(context)
+                auth.signOut()
+            } finally {
+                loggingOut = false
+            }
+        }
+    }
     LaunchedEffect(firebaseUser?.uid, membership) {
         if (firebaseUser != null && membership == "registered") {
-            try {
-                val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
-                com.example.safepath_test1.api.BackendRepository(context).registerToken(token)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Log.w("SafePathFCM", "Token registration failed", e) }
+            val backoffMs = longArrayOf(0L, 3_000L, 8_000L, 20_000L)
+            for (delayMs in backoffMs) {
+                if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+                try {
+                    val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
+                    com.example.safepath_test1.api.BackendRepository(context).registerToken(token)
+                    break
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.w("SafePathFCM", "Token registration failed", e) }
+            }
         }
     }
     LaunchedEffect(firebaseUser?.uid, profileVersion, retry) {
@@ -122,16 +144,9 @@ fun SafePathApp() {
         if (firebaseUser == null) {
             LoginPage(onLoginSuccess = { firebaseUser = auth.currentUser })
         } else if (membership == "signup") {
-            SignupScreen(onComplete = { profileVersion++ }, onBack = { auth.signOut() })
+            SignupScreen(onComplete = { profileVersion++ }, onBack = ::performLogout)
         } else if (membership == "registered") {
-            SafePathMain(onLogout = {
-                appScope.launch {
-                    try { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken().await() }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { Log.w("SafePathFCM", "Could not invalidate token on logout", e) }
-                    auth.signOut()
-                }
-            }, permissionRevision = permissionRevision)
+            SafePathMain(onLogout = ::performLogout, permissionRevision = permissionRevision)
         } else {
             androidx.compose.foundation.layout.Column(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -142,7 +157,7 @@ fun SafePathApp() {
                 else {
                     Text(membershipError ?: "서버에 연결할 수 없습니다.")
                     Button(onClick = { retry++ }) { Text("다시 시도") }
-                    TextButton(onClick = { auth.signOut() }) { Text("로그아웃") }
+                    TextButton(enabled = !loggingOut, onClick = ::performLogout) { Text("로그아웃") }
                 }
             }
         }

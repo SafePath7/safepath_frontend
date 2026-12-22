@@ -5,9 +5,12 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+private const val MAX_RESPONSE_BYTES = 512 * 1024
 
 data class KakaoPlace(
     val id: String,
@@ -40,7 +43,7 @@ object KakaoPlaceRepository {
             val normalizedApiKey = restApiKey.trim().replace("\"", "")
             if (normalizedApiKey.isBlank()) {
                 return@withContext PlaceSearchResult(
-                    errorMessage = "카카오 REST API 키를 local.properties에 입력해 주세요."
+                    errorMessage = "장소 검색 설정이 완료되지 않았습니다. 앱 설정을 확인해 주세요."
                 )
             }
 
@@ -70,7 +73,19 @@ object KakaoPlaceRepository {
 
                 when (connection.responseCode) {
                     HttpURLConnection.HTTP_OK -> {
-                        val response = connection.inputStream.bufferedReader().use { it.readText() }
+                        val response = connection.inputStream.use { input ->
+                            val buffer = java.io.ByteArrayOutputStream()
+                            val chunk = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(chunk)
+                                if (read <= 0) break
+                                total += read
+                                if (total > MAX_RESPONSE_BYTES) error("Response exceeded max size")
+                                buffer.write(chunk, 0, read)
+                            }
+                            buffer.toString(StandardCharsets.UTF_8.name())
+                        }
                         PlaceSearchResult(places = parsePlaces(response))
                     }
                     HttpURLConnection.HTTP_UNAUTHORIZED,
@@ -79,13 +94,15 @@ object KakaoPlaceRepository {
                             TAG,
                             "Kakao place search authorization failed: HTTP ${connection.responseCode}",
                         )
-                        PlaceSearchResult(errorMessage = "카카오 REST API 키 설정을 확인해 주세요.")
+                        PlaceSearchResult(errorMessage = "장소 검색 인증에 실패했습니다. 잠시 후 다시 시도해 주세요.")
                     }
                     else -> {
                         Log.e(TAG, "Kakao place search failed: HTTP ${connection.responseCode}")
                         PlaceSearchResult(errorMessage = "장소 검색에 실패했습니다. 잠시 후 다시 시도해 주세요.")
                     }
                 }
+            } catch (exception: CancellationException) {
+                throw exception
             } catch (exception: Exception) {
                 Log.e(TAG, "Kakao place search network or response parsing failed", exception)
                 PlaceSearchResult(errorMessage = "장소 검색에 실패했습니다. 네트워크를 확인해 주세요.")

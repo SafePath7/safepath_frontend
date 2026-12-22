@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val TAG = "WearAiUploader"
@@ -35,22 +36,15 @@ private class VoiceWindow(
 /**
  * 워치에서 온 음성 3초 창과 같은 구간의 움직임·폰 위치를 AI 서버(/api/ai/analyze)로 보내고,
  * 위험 이벤트가 새로 오면 워치에 확인 질문(RISK_CHECK)을 보낸다. 워치의 답은 WearRiskRelayService가 백엔드에 반영한다.
- *
- * - 귀가 세션 중에만 보낸다. 세션 ID는 앱이 세션을 시작할 때 저장한 값(backend_sessions)을 쓴다.
- * - 프로필의 감지 설정(음성·소리·움직임)이 모두 꺼져 있으면 보내지 않고, 움직임이 꺼져 있으면 motion을 뺀다.
- * - 폰에 도착한 지 5초가 넘은 창은 보내지 않는다.
- * - 창은 약 1초마다 오는데 분석이 밀리면 기다리는 창은 가장 최근 것 하나만 남긴다(CONFLATED).
- *   위험 판단은 지금 소리가 중요하고, 3초 창이 2초씩 겹쳐서 하나 건너뛰어도 소리가 비지 않는다.
- * - 실패해도 다음 창을 계속 보낸다. 같은 위험이면 AI 서버가 다음 창에서 이벤트 생성을 다시 시도한다.
  */
 internal object WearAiUploader {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val windows = Channel<VoiceWindow>(Channel.CONFLATED)
     private val tracker = RiskEventTracker()
-    private var repository: AiRepository? = null
 
     // 같은 이유로 계속 건너뛸 때 창마다 로그가 쌓이지 않도록, 이유가 바뀔 때만 남긴다.
     private var lastSkipReason: String? = null
+    private var consecutiveFailures = 0
 
     init {
         scope.launch { for (window in windows) upload(window) }
@@ -81,7 +75,6 @@ internal object WearAiUploader {
         }
         lastSkipReason = null
         val motion = recentMotion.window(endAt = window.capturedAt)
-        // 샘플이 없으면 필드를 빼야 한다(AI 명세).
         val motionJson =
             if (motion.isEmpty()) null else aiMotionJson(motion, AI_MOTION_SOURCE_WATCH)
         val request =
@@ -94,22 +87,32 @@ internal object WearAiUploader {
                 location = lastLocation(context),
             )
         try {
-            val result = repository(context).analyze(request)
+            val result = AiRepository(context).analyze(request)
+            consecutiveFailures = 0
             Log.i(
                 TAG,
                 "AI #${window.seq} score=${result.riskScore} type=${result.riskType} " +
                     "danger=${result.isDanger} event=${result.eventId}(${result.eventStatus}) " +
                     "motion=${motion.size} ${result.processingMs}ms",
             )
+            // Re-verify active session and user after async network round-trip.
+            if (FirebaseAuth.getInstance().currentUser?.uid != uid || activeSessionId(context) != sessionId) {
+                return
+            }
             val eventId = result.eventId
-            if (eventId != null && tracker.shouldAsk(sessionId, eventId)) {
+            val isPendingDanger = result.isDanger != false &&
+                (result.eventStatus == null || result.eventStatus == "PENDING")
+            if (eventId != null && isPendingDanger && tracker.shouldAsk(sessionId, eventId)) {
                 val riskType = result.riskType ?: "UNKNOWN"
                 WearMessenger.sendRiskCheck(context, eventId.toString(), riskType)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "AI analyze failed #${window.seq}", e)
+            consecutiveFailures++
+            val backoffMs = (2_000L * consecutiveFailures).coerceAtMost(30_000L)
+            Log.w(TAG, "AI analyze failed #${window.seq}, backing off ${backoffMs}ms", e)
+            delay(backoffMs)
         }
     }
 
@@ -117,10 +120,6 @@ internal object WearAiUploader {
         if (reason != lastSkipReason) Log.i(TAG, "Skip AI upload: $reason")
         lastSkipReason = reason
     }
-
-    @Synchronized
-    private fun repository(context: Context): AiRepository =
-        repository ?: AiRepository(context).also { repository = it }
 
     /** 폰이 알고 있는 마지막 위치. 권한이 없거나 오래됐으면 null이다. */
     private fun lastLocation(context: Context): AiLocation? =
@@ -134,7 +133,7 @@ internal object WearAiUploader {
                     val accuracy = if (it.hasAccuracy()) it.accuracy else null
                     AiLocation(it.latitude, it.longitude, accuracy, it.time)
                 }
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             null
         }
 }

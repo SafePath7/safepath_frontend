@@ -1,5 +1,6 @@
 package com.example.safepath_test1.wear
 
+import android.content.Context
 import android.util.Log
 import com.example.safepath_test1.wear.comm.DataLayerPaths
 import com.example.safepath_test1.wear.comm.VoiceKeys
@@ -31,9 +32,20 @@ private var lastArrivalAt = 0L
  * 귀가 세션이 바뀌면 이전 세션의 소리가 섞이지 않도록 버퍼·순번·디코더를 새로 시작한다.
  * 도착 간격과 빠진 조각을 로그로 남기고, 디버그 빌드에서만 테스트용 WAV 파일을 저장한다(VoiceDebugRecorder).
  */
+internal fun releaseVoiceDecoder() {
+    voiceExecutor.execute {
+        voiceDecoder.release()
+        voiceWindow = VoiceWindowBuffer()
+        voiceGate = VoiceChunkGate()
+        voiceSessionId = null
+        lastArrivalAt = 0L
+    }
+}
+
 class WearVoiceRelayService : WearableListenerService() {
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
+        val appContext = applicationContext
         for (event in dataEvents) {
             if (event.type != DataEvent.TYPE_CHANGED) continue
             if (event.dataItem.uri.path != DataLayerPaths.VOICE) continue
@@ -47,18 +59,19 @@ class WearVoiceRelayService : WearableListenerService() {
             val receivedAt = System.currentTimeMillis()
 
             // 압축 풀기·WAV 변환·파일 저장이 화면을 멈추지 않도록 별도 스레드 하나에서 순서대로 처리한다.
-            voiceExecutor.execute { handleChunk(bytes, format, seq, capturedAt, receivedAt) }
+            voiceExecutor.execute { handleChunk(appContext, bytes, format, seq, capturedAt, receivedAt) }
         }
     }
 
     private fun handleChunk(
+        appContext: Context,
         bytes: ByteArray,
         format: String,
         seq: Long,
         capturedAt: Long,
         receivedAt: Long,
     ) {
-        val sessionId = WearAiUploader.activeSessionId(this)
+        val sessionId = WearAiUploader.activeSessionId(appContext)
         if (sessionId != voiceSessionId) {
             Log.i(TAG, "Voice buffers reset for session change")
             voiceDecoder.release()
@@ -100,10 +113,10 @@ class WearVoiceRelayService : WearableListenerService() {
                 "window=${window.size * 1000L / VOICE_BYTES_PER_SECOND}ms, " +
                 "watch->phone delay=${receivedAt - capturedAt}ms",
         )
-        VoiceDebugRecorder.save(this, wav, capturedAt)
+        VoiceDebugRecorder.save(appContext, wav, capturedAt)
         // AI 명세는 최근 3초 창이다. 녹음을 막 시작해 3초가 안 모인 창과 순번이 없는 조각은 보내지 않는다.
         if (seq >= 0 && window.size >= VOICE_BYTES_PER_SECOND * 3) {
-            WearAiUploader.submit(this, wav, seq, capturedAt, receivedAt)
+            WearAiUploader.submit(appContext, wav, seq, capturedAt, receivedAt)
         }
     }
 }

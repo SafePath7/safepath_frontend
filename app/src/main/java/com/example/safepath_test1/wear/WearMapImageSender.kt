@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 /**
  * 워치 미니맵의 배경이 될 Mapbox 지도 이미지를 폰이 대신 받아서 Data Layer로 보낸다.
@@ -81,7 +82,14 @@ internal object WearMapImageSender {
         }
     }
 
-    private fun fetchAndSend(context: Context, center: GeoPoint): Boolean {
+    fun reset() {
+        synchronized(lock) {
+            sentCenter = null
+            failedAt = 0L
+        }
+    }
+
+    private suspend fun fetchAndSend(context: Context, center: GeoPoint): Boolean {
         val token = context.getString(R.string.mapbox_access_token)
         if (token.isBlank()) {
             Log.e(TAG, "Mapbox access token is blank")
@@ -116,13 +124,14 @@ internal object WearMapImageSender {
                 }
                 .asPutDataRequest()
                 .setUrgent()
-        Wearable.getDataClient(context)
-            .putDataItem(request)
-            .addOnSuccessListener {
-                Log.i(TAG, "Map image sent to watch (${imageBytes.size} bytes)")
-            }
-            .addOnFailureListener { e -> Log.e(TAG, "Failed to send map image to watch", e) }
-        return true
+        return try {
+            Wearable.getDataClient(context).putDataItem(request).await()
+            Log.i(TAG, "Map image sent to watch (${imageBytes.size} bytes)")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send map image to watch", e)
+            false
+        }
     }
 
     private fun download(url: String): ByteArray? {

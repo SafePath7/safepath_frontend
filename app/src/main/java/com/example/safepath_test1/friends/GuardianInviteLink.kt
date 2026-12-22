@@ -1,7 +1,7 @@
 package com.example.safepath_test1.friends
 
-import android.content.Intent
 import android.content.Context
+import android.content.Intent
 import java.net.URI
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +19,12 @@ internal fun parseGuardianInvite(input: String): String? {
     if (uri.scheme != "https" || uri.host != InviteHost || uri.path != InvitePath ||
         uri.port != -1 || uri.userInfo != null || uri.fragment != null
     ) return null
-    return uri.rawQuery?.removePrefix("code=")?.takeIf { inviteCodePattern.matches(it) }
+    val rawQuery = uri.rawQuery ?: return null
+    val codeValue = rawQuery.split('&')
+        .firstOrNull { it.startsWith("code=") }
+        ?.substringAfter("code=")
+        ?: return null
+    return codeValue.takeIf { inviteCodePattern.matches(it) }
 }
 
 internal object GuardianInviteLink {
@@ -35,7 +40,6 @@ internal object GuardianInviteLink {
 
     fun receive(context: Context, intent: Intent?) {
         val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
-        if (!link.startsWith("https://$InviteHost$InvitePath?code=")) return
         parseGuardianInvite(link)?.let {
             context.getSharedPreferences(Store, Context.MODE_PRIVATE).edit().putString(Key, it).apply()
             pending.value = it
@@ -47,5 +51,10 @@ internal object GuardianInviteLink {
         if (pending.compareAndSet(code, null)) {
             context.getSharedPreferences(Store, Context.MODE_PRIVATE).edit().remove(Key).apply()
         }
+    }
+
+    fun clear(context: Context) {
+        pending.value = null
+        context.getSharedPreferences(Store, Context.MODE_PRIVATE).edit().remove(Key).apply()
     }
 }

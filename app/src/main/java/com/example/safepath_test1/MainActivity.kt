@@ -21,8 +21,9 @@ class MainActivity : ComponentActivity() {
                 SystemBarStyle.light(scrim = Color.TRANSPARENT, darkScrim = Color.TRANSPARENT),
         )
         // 화면 회전 등으로 다시 만들어진 경우에는 이미 처리한 알림 정보를 다시 읽지 않는다.
-        if (savedInstanceState == null) restoreWatchAlert(intent)
-        if (savedInstanceState == null) com.example.safepath_test1.api.NotificationNavigation.accept(intent)
+        // 내부 알림·워치 SOS extra는 non-exported InternalNotificationActivity를 통해서만 신뢰하고,
+        // exported MainActivity에서는 시스템 FCM 백그라운드 알림(google.message_id 포함)만 수용한다.
+        if (savedInstanceState == null) acceptSystemFcmIntent(intent)
         GuardianInviteLink.restore(this)
         if (savedInstanceState == null) GuardianInviteLink.receive(this, intent)
         setContent { SafePathApp() }
@@ -33,16 +34,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         GuardianInviteLink.receive(this, intent)
-        restoreWatchAlert(intent)
-        com.example.safepath_test1.api.NotificationNavigation.accept(intent)
+        acceptSystemFcmIntent(intent)
     }
 
-    /** SOS 알림을 눌러 들어온 경우 알림에 실린 요청 시각으로 위험 중 상태를 되살린다. 한 번 읽으면 지운다. */
-    private fun restoreWatchAlert(intent: Intent?) {
-        val requestedAt = intent?.getLongExtra(WatchAlertState.EXTRA_REQUESTED_AT, 0L) ?: 0L
-        if (requestedAt > 0L) {
-            WatchAlertState.restore(requestedAt)
-            intent?.removeExtra(WatchAlertState.EXTRA_REQUESTED_AT)
+    private fun acceptSystemFcmIntent(intent: Intent?) {
+        if (intent == null) return
+        if (!intent.getStringExtra("google.message_id").isNullOrBlank()) {
+            com.example.safepath_test1.api.NotificationNavigation.accept(intent)
         }
     }
 }

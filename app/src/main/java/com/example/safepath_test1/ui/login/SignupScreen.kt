@@ -50,7 +50,6 @@ fun SignupScreen(onComplete: () -> Unit, onBack: () -> Unit) {
 
     LaunchedEffect(model) {
         model.onEnter()
-        activity?.let { model.onForeground(it, reattach = true) }
     }
     DisposableEffect(model, lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->

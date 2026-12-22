@@ -25,12 +25,17 @@ class GoogleAuthManager(private val context: Context) : AuthRepository {
 
     override suspend fun signInWithGoogle(): Result<Unit> {
         return try {
+            val rawNonce = java.util.UUID.randomUUID().toString()
+            val hashedNonce = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(rawNonce.toByteArray())
+                .joinToString("") { "%02x".format(it) }
             val googleIdOption =
                 GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(
                         context.getString(com.example.safepath_test1.R.string.default_web_client_id)
                     )
+                    .setNonce(hashedNonce)
                     .build()
 
             val request = GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()

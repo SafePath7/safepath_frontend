@@ -32,4 +32,8 @@ internal object WearRouteDeviation {
         answerFlow.compareAndSet(answer, null)
         return System.currentTimeMillis() - answer.receivedAt <= WATCH_ANSWER_MAX_AGE_MS
     }
+
+    fun reset() {
+        answerFlow.value = null
+    }
 }

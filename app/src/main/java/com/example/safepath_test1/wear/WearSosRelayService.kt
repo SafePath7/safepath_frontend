@@ -8,8 +8,12 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import com.example.safepath_test1.MainActivity
+import com.example.safepath_test1.InternalNotificationActivity
+import com.example.safepath_test1.api.BackendRepository
+import com.example.safepath_test1.api.RiskEventRequest
+import com.example.safepath_test1.session.noteConfirmedRecordingEvent
 import com.example.safepath_test1.wear.comm.DataLayerPaths
+import com.example.safepath_test1.wear.comm.SosConfirmStates
 import com.example.safepath_test1.wear.comm.SosKeys
 import com.example.safepath_test1.wear.comm.SosRequestActions
 import com.example.safepath_test1.wear.comm.SosRequestKeys
@@ -18,6 +22,18 @@ import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.WearableListenerService
+import com.google.firebase.auth.FirebaseAuth
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val TAG = "WearSosRelayService"
 
@@ -25,14 +41,10 @@ private const val CHANNEL_ID = "safepath_sos"
 private const val NOTIFICATION_ID = 2001
 private const val CONFIRM_NOTIFICATION_ID = 2002
 
+private val sosDispatchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
 /**
  * 워치의 SOS 관련 신호(wear 모듈의 WatchSosSender)를 Wearable Data Layer로 받는다.
- *
- * - SOS_REQUEST: 워치 SOS 버튼의 확인 요청(열기·전송·취소). WearSosConfirm으로 SafePathMain의 SOS 확인 창·sendSos()에
- *   넘긴다. 서버(보호자 알림)에는 폰의 sendSos()만 보낸다.
- * - SOS: 위험 확인 질문의 도움 요청·시간 초과로 워치가 위험상황에 들어갔다는 신호. 보호자 알림은 위험 이벤트 확정으로
- *   백엔드가 보내므로 여기서는 폰에 알림을 띄우고, 워치에 답장(SOS_ACK)을 보내 "전달됨"을 보여 주게 한다.
- * 알림 방식은 워치 쪽 WatchLaunchListenerService의 "눌러서 열기" 대체 알림과 같다.
  */
 class WearSosRelayService : WearableListenerService() {
 
@@ -51,22 +63,96 @@ class WearSosRelayService : WearableListenerService() {
             val requestedAt = System.currentTimeMillis()
             WatchAlertState.onSosReceived(requestedAt)
             showSosNotification(requestedAt)
-            // 워치가 보낸 시각을 그대로 돌려줘야 워치가 어느 SOS에 대한 답장인지 안다. 값이 없으면 답장하지 않는다.
             if (triggeredAt > 0L) WearMessenger.sendSosAck(this, triggeredAt)
         }
     }
 
-    /**
-     * 워치의 SOS 확인 요청(열기·전송·취소)을 SafePathMain에 넘긴다(WearSosConfirm).
-     * 서버 발송은 SafePathMain의 sendSos()가 한다.
-     * 열기 요청이면 앱이 뒤에 있어도 사용자가 확인 창으로 들어올 수 있게 알림을 띄운다.
-     */
     private fun handleSosRequest(dataMap: DataMap) {
         val action = dataMap.getString(SosRequestKeys.ACTION) ?: return
         val requestId = dataMap.getLong(SosRequestKeys.REQUEST_ID)
         Log.i(TAG, "SOS request received from watch action=$action requestId=$requestId")
-        WearSosConfirm.onWatchRequest(action, requestId)
-        if (action == SosRequestActions.OPEN) showConfirmNotification()
+        when (action) {
+            SosRequestActions.OPEN -> {
+                WearSosConfirm.onWatchRequest(action, requestId)
+                showConfirmNotification()
+            }
+            SosRequestActions.CANCEL -> {
+                cancelConfirmNotification(applicationContext)
+                WearSosConfirm.onWatchRequest(action, requestId)
+            }
+            SosRequestActions.SEND -> {
+                cancelConfirmNotification(applicationContext)
+                if (WearSosConfirm.isUiAttached()) {
+                    WearSosConfirm.onWatchRequest(action, requestId)
+                } else {
+                    dispatchSosInBackground(applicationContext, requestId)
+                }
+            }
+            else -> WearSosConfirm.onWatchRequest(action, requestId)
+        }
+    }
+
+    private fun dispatchSosInBackground(appContext: Context, requestId: Long) {
+        if (!WearSosConfirm.claimSendRequest(requestId)) return
+        sosDispatchScope.launch {
+            val uid = FirebaseAuth.getInstance().currentUser?.uid
+            if (uid == null) {
+                WearMessenger.sendSosConfirm(appContext, requestId, SosConfirmStates.FAILED, blocked = false)
+                return@launch
+            }
+            val session = appContext.getSharedPreferences("backend_sessions", MODE_PRIVATE).getString(uid, null)
+            val repo = BackendRepository(appContext)
+            val eventKey = UUID.nameUUIDFromBytes("watch-sos:$uid:$requestId".toByteArray()).toString()
+            val detectedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date())
+            val retryDelays = longArrayOf(0L, 2_000L, 5_000L)
+            var delivered = false
+            var createdEventId: Long? = null
+            for (waitMs in retryDelays) {
+                if (waitMs > 0L) delay(waitMs)
+                try {
+                    if (session != null) {
+                        val eventId = createdEventId ?: repo.createRiskEvent(
+                            RiskEventRequest(
+                                sessionId = session,
+                                eventType = "SOS",
+                                description = "귀가 중 사용자가 워치에서 SOS를 요청했습니다.",
+                                detectedAt = detectedAt,
+                                eventKey = eventKey,
+                            ),
+                        ).id.also { createdEventId = it }
+                        val updated = repo.updateRiskEventStatus(eventId, "CONFIRMED")
+                        if (updated.status == "CONFIRMED") {
+                            noteConfirmedRecordingEvent(appContext, uid, session, eventId)
+                            delivered = true
+                            break
+                        }
+                    } else {
+                        val result = repo.sos()
+                        if (result.successCount > 0) {
+                            delivered = true
+                            break
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: retrofit2.HttpException) {
+                    Log.w(TAG, "Background watch SOS failed HTTP ${e.code()}", e)
+                    if (e.code() in listOf(401, 403, 404)) break
+                } catch (e: Exception) {
+                    Log.w(TAG, "Background watch SOS failed", e)
+                }
+            }
+            if (delivered) {
+                val now = System.currentTimeMillis()
+                WatchAlertState.onSosReceived(now)
+                showSosNotification(now)
+                WearMessenger.sendSosConfirm(appContext, requestId, SosConfirmStates.SENT, blocked = true)
+            } else {
+                WearMessenger.sendSosConfirm(appContext, requestId, SosConfirmStates.FAILED, blocked = false)
+            }
+        }
     }
 
     private fun showConfirmNotification() {
@@ -82,7 +168,7 @@ class WearSosRelayService : WearableListenerService() {
                 )
             }
             val contentIntent =
-                Intent(this, MainActivity::class.java).apply {
+                Intent(this, InternalNotificationActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 }
             val pendingIntent =
@@ -109,9 +195,6 @@ class WearSosRelayService : WearableListenerService() {
     }
 
     private fun showSosNotification(requestedAt: Long) {
-        // WatchLaunchListenerService.showFallbackNotification()과 같은 이유의 방어 코드다. onDataChanged() 안에서
-        // 불려서 SecurityException(API 33+에서 설치 뒤 POST_NOTIFICATIONS 권한을 끈 경우)을 잡아 줄 호출자가 없고,
-        // 여기서 예외가 새면 서비스 전체가 죽는다.
         try {
             val manager = getSystemService(NotificationManager::class.java) ?: return
 
@@ -126,9 +209,8 @@ class WearSosRelayService : WearableListenerService() {
             }
 
             val contentIntent =
-                Intent(this, MainActivity::class.java).apply {
+                Intent(this, InternalNotificationActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    // 앱 프로세스가 죽었어도 알림을 누르면 위험 중 상태를 되살릴 수 있게 요청 시각을 싣는다.
                     putExtra(WatchAlertState.EXTRA_REQUESTED_AT, requestedAt)
                 }
             val pendingIntent =
@@ -156,7 +238,13 @@ class WearSosRelayService : WearableListenerService() {
     }
 }
 
-/** 해제했을 때 폰에 남은 "SOS 수신" 알림을 지운다. */
+private fun cancelConfirmNotification(context: Context) {
+    context.getSystemService(NotificationManager::class.java)?.cancel(CONFIRM_NOTIFICATION_ID)
+}
+
+/** 해제했을 때 폰에 남은 "SOS 수신"·확인 알림을 지운다. */
 internal fun cancelSosNotification(context: Context) {
-    context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    manager.cancel(NOTIFICATION_ID)
+    manager.cancel(CONFIRM_NOTIFICATION_ID)
 }

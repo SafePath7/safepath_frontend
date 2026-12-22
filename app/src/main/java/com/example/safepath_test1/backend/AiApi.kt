@@ -2,14 +2,26 @@ package com.example.safepath_test1.api
 
 import android.content.Context
 import android.util.Log
+import com.example.safepath_test1.BuildConfig
 import com.example.safepath_test1.R
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.gson.annotations.SerializedName
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType
 import okhttp3.MultipartBody
+import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
+import org.json.JSONObject
 import retrofit2.HttpException
 import retrofit2.http.Header
 import retrofit2.http.Multipart
@@ -82,9 +94,10 @@ internal interface AiApi {
  * 401 본문이 expired_token이면 토큰을 새로 받아 한 번만 다시 보낸다.
  * no_token·invalid_token이면 다시 보내지 않고 로그만 남긴다(로그인 상태 확인이 필요하다).
  */
-internal class AiRepository(private val context: Context) {
+internal class AiRepository(context: Context) {
+    private val appContext = context.applicationContext
     // 세션 시작 직후 첫 분석은 10초를 넘기도 한다. 공개 Caddy가 60초까지 기다리므로 그 안에서 넉넉히 기다린다.
-    private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 30)
+    private val backend = AuthenticatedBackend(appContext, readTimeoutSeconds = 30, writeTimeoutSeconds = 60)
     private val api: AiApi by lazy {
         backend.createApi(AiApi::class.java, R.string.safepath_ai_base_url)
     }
@@ -95,7 +108,7 @@ internal class AiRepository(private val context: Context) {
             send(request, user.uid, idToken(user, forceRefresh = false))
         } catch (e: HttpException) {
             if (e.code() != 401) throw e
-            val reason = e.response()?.errorBody()?.string().orEmpty()
+            val reason = peekErrorBody(e)
             if (!reason.contains(EXPIRED_TOKEN)) {
                 Log.w(TAG, "AI rejected the token; check sign-in state")
                 throw e
@@ -105,14 +118,70 @@ internal class AiRepository(private val context: Context) {
         }
     }
 
+    suspend fun uploadVoiceProfile(file: File): String {
+        val base = checkedAccountBaseUrl(appContext.getString(R.string.safepath_ai_base_url), BuildConfig.DEBUG)
+        val user = FirebaseAuth.getInstance().currentUser ?: error("로그인이 필요합니다.")
+        val uid = user.uid
+        suspend fun attempt(forceRefresh: Boolean): Pair<Int, String> {
+            check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+            val token = idToken(user, forceRefresh = forceRefresh)
+            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("file", "voice.m4a", RequestBody.create(MediaType.parse("audio/mp4"), file)).build()
+            val request = Request.Builder().url(base.trimEnd('/') + "/api/ai/voice-profiles")
+                .header("Authorization", "Bearer $token").post(body).build()
+            val client = SharedHttpClient.base.newBuilder()
+                .readTimeout(90, TimeUnit.SECONDS)
+                .writeTimeout(90, TimeUnit.SECONDS)
+                .callTimeout(90, TimeUnit.SECONDS)
+                .build()
+            val call = client.newCall(request)
+            return suspendCancellableCoroutine { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { res ->
+                            val text = runCatching { res.body()?.string().orEmpty() }.getOrDefault("")
+                            if (cont.isActive) cont.resume(res.code() to text)
+                        }
+                    }
+                })
+            }
+        }
+
+        var (code, json) = attempt(forceRefresh = false)
+        if (code == 401) {
+            val retry = attempt(forceRefresh = true)
+            code = retry.first
+            json = retry.second
+        }
+        if (code !in 200..299) {
+            error("등록 실패 (서버 응답 $code). 녹음을 확인하고 다시 시도해 주세요.")
+        }
+        check(FirebaseAuth.getInstance().currentUser?.uid == uid) { "로그인 계정이 변경되었습니다." }
+        return JSONObject(json).optString("saved_to")
+    }
+
+    private fun peekErrorBody(e: HttpException): String = runCatching {
+        val body = e.response()?.errorBody() ?: return ""
+        val source = body.source()
+        source.request(4097)
+        @Suppress("DEPRECATION")
+        val buffer = source.buffer()
+        val size = minOf(buffer.size(), 4096L)
+        buffer.clone().readUtf8(size)
+    }.getOrDefault("")
+
     private suspend fun idToken(user: FirebaseUser, forceRefresh: Boolean): String =
         user.getIdToken(forceRefresh).await().token ?: error("로그인 인증을 확인할 수 없습니다.")
 
     private suspend fun send(request: AiAnalyzeRequest, uid: String, token: String): AiAnalyzeResult {
-        if (!com.example.safepath_test1.session.isCurrentRecordingSession(context, uid, request.sessionId)) {
+        if (!com.example.safepath_test1.session.isCurrentRecordingSession(appContext, uid, request.sessionId)) {
             error("Journey is no longer active")
         }
-        val event = com.example.safepath_test1.session.confirmedRecordingEvent(context, uid, request.sessionId)
+        val event = com.example.safepath_test1.session.confirmedRecordingEvent(appContext, uid, request.sessionId)
         val file =
             MultipartBody.Part.createFormData(
                 "file",

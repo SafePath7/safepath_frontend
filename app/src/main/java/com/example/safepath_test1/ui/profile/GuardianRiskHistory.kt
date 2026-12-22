@@ -41,6 +41,7 @@ import org.json.JSONObject
 import java.io.File
 
 private const val RiskHistoryPageSize = 6
+private const val MaxAudioDownloadBytes = 20L * 1024L * 1024L
 
 private data class RiskHistoryPerson(val userId: Long, val name: String, val registrationId: Long)
 
@@ -66,12 +67,11 @@ internal fun GuardianRiskHistory(onClose: () -> Unit) {
                 val owner = AccountRepository(context).profile()
                 people = backend.guardians().filter {
                     it.guardianId == owner.userId && it.status == "ACCEPTED" && it.canViewStatus && it.canViewLocation
-                }.distinctBy { it.userId }.sortedBy { it.userName }.mapNotNull { registration ->
-                    backend.activeSession(registration.userId)?.let { session ->
+                }.distinctBy { it.userId }.sortedBy { it.userName }.map { registration ->
+                    runCatching { backend.activeSession(registration.userId) }.getOrNull()?.let { session ->
                         selectedSessions.record(registration.userId, session.id)
                     }
-                    if (selectedSessions.sessionsFor(registration.userId).isEmpty()) null
-                    else RiskHistoryPerson(registration.userId, registration.userName, registration.id)
+                    RiskHistoryPerson(registration.userId, registration.userName, registration.id)
                 }
             } else {
                 while (true) {
@@ -80,10 +80,15 @@ internal fun GuardianRiskHistory(onClose: () -> Unit) {
                         "위험 기록을 볼 권한이 없습니다."
                     }
                     val allowedSessions = selectedSessions.sessionsFor(target.userId)
-                    events = backend.riskEvents(target.userId).filter {
-                        it.userId == target.userId && it.sessionId in allowedSessions &&
+                    val confirmed = backend.riskEvents(target.userId).filter {
+                        it.userId == target.userId &&
                             (it.status == "CONFIRMED" || it.status == "RESOLVED")
-                    }.sortedByDescending { it.detectedAt }
+                    }
+                    events = (if (allowedSessions.isNotEmpty()) {
+                        confirmed.filter { it.sessionId in allowedSessions }.ifEmpty { confirmed }
+                    } else {
+                        confirmed
+                    }).sortedByDescending { it.detectedAt }
                     page = page.coerceAtMost((events.orEmpty().size - 1).coerceAtLeast(0) / RiskHistoryPageSize)
                     error = null
                     delay(3_000)
@@ -201,9 +206,11 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
         try {
             val attachments = snapshotFlow { media }.filterNotNull().first()
             if (guardianView && uid != null) {
-                val archive = GuardianRouteArchive(context, uid, event.sessionId)
-                plannedPoints = archive.read(planned = true)
-                travelledPoints = archive.read(planned = false)
+                val archive = runCatching { GuardianRouteArchive(context, uid, event.sessionId) }.getOrNull()
+                if (archive != null) {
+                    plannedPoints = archive.read(planned = true)
+                    travelledPoints = archive.read(planned = false)
+                }
             }
             if (plannedPoints.isNotEmpty() && travelledPoints.isNotEmpty()) return@LaunchedEffect
             savedRoute = withContext(Dispatchers.IO) {
@@ -254,7 +261,18 @@ private fun RiskHistoryDetail(backend: BackendRepository, event: RiskEventDetail
         try {
             withContext(Dispatchers.IO) {
                 backend.downloadRiskMedia(event.id, item.id).use { body ->
-                    file.outputStream().use { output -> body.byteStream().copyTo(output) }
+                    file.outputStream().use { output ->
+                        val input = body.byteStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            check(total <= MaxAudioDownloadBytes) { "오디오 파일 크기가 제한을 초과했습니다." }
+                            output.write(buffer, 0, read)
+                        }
+                    }
                 }
             }
             player = MediaPlayer()

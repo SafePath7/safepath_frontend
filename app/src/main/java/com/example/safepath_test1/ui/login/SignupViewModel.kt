@@ -165,7 +165,9 @@ class SignupViewModel internal constructor(
     fun onBackground() { backgrounded = true }
 
     fun onForeground(activity: Activity, reattach: Boolean = false) {
-        if ((backgrounded || reattach) && sessionStarted && !state.value.busyLinkingOrVerified() && checkAccount()) {
+        // Only reattach when verification callbacks detached before codeSent arrived;
+        // once CODE_SENT is reached, switching back from Messages must not start a new SMS/reCAPTCHA request.
+        if ((backgrounded || reattach) && sessionStarted && state.value.phase == SignupPhase.SENDING && checkAccount()) {
             backend.resume(activity)
         }
         backgrounded = false

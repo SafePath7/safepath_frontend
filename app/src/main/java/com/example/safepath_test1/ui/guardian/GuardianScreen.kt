@@ -80,9 +80,33 @@ fun DepartureScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val guardians = remember { readServerGuardians(context) }
+    val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+    var guardians by remember(uid) { mutableStateOf(readServerGuardians(context)) }
+    LaunchedEffect(uid) {
+        val activeUid = uid ?: return@LaunchedEffect
+        try {
+            val profile = com.example.safepath_test1.api.AccountRepository(context).profile()
+            val rows = com.example.safepath_test1.api.BackendRepository(context).guardians()
+            if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
+                val fresh = rows.filter {
+                    it.userId == profile.userId && it.status == "ACCEPTED" && it.canViewLocation
+                }.map { GuardianItem(it.id.toString(), it.guardianName, "보호자", "") }
+                com.example.safepath_test1.friends.cacheServerGuardians(context, activeUid, fresh)
+                guardians = fresh
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Fall back to cached guardians when offline.
+        }
+    }
     var selected by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var phoneVoiceEnabled by rememberSaveable { mutableStateOf(true) }
+    val hasRecordAudioInitially = remember(context) {
+        androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.RECORD_AUDIO,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    var phoneVoiceEnabled by rememberSaveable { mutableStateOf(hasRecordAudioInitially) }
     val microphonePermission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { granted -> phoneVoiceEnabled = granted }
@@ -270,7 +294,7 @@ fun DepartureScreen(
                     client.biometricKeyAlias?.let { runCatching { com.example.safepath_test1.session.BiometricSessionSigner.deleteKey(it) } }
                     client.biometricKeyAlias = null
                     val names = selected.toList()
-                    val activity = context as? android.app.Activity
+                    val activity = context.findDepartureActivity()
                     if (useBiometric && activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                         val alias = runCatching { com.example.safepath_test1.session.BiometricSessionSigner.createKey(context).keyAlias }.getOrNull()
                         if (alias == null) {
@@ -279,7 +303,10 @@ fun DepartureScreen(
                         } else {
                             authenticating = true
                             val challenge = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-                            authenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(activity, alias, challenge,
+                            authenticationCancellation = com.example.safepath_test1.session.BiometricSessionSigner.signChallenge(
+                                activity,
+                                alias,
+                                challenge,
                                 onSigned = {
                                     if (authenticationScopeActive.get()) {
                                         authenticating = false; client.biometricKeyAlias = alias; onJourneyStart(names, pin, phoneVoiceEnabled)
@@ -292,7 +319,14 @@ fun DepartureScreen(
                                         useBiometric = false
                                         android.widget.Toast.makeText(context, "종료 비밀번호로 진행할 수 있어요.", android.widget.Toast.LENGTH_LONG).show()
                                     }
-                                })
+                                },
+                                onCancel = {
+                                    runCatching { com.example.safepath_test1.session.BiometricSessionSigner.deleteKey(alias) }
+                                    if (authenticationScopeActive.get()) {
+                                        authenticating = false
+                                    }
+                                },
+                            )
                         }
                     } else onJourneyStart(names, pin, phoneVoiceEnabled)
                 }
@@ -303,4 +337,10 @@ fun DepartureScreen(
             Text(if (journeyPending) "연결 중..." else "안전귀가 시작")
         }
     }
+}
+
+private tailrec fun android.content.Context.findDepartureActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findDepartureActivity()
+    else -> null
 }

@@ -1,46 +1,93 @@
 package com.example.safepath_test1.api
 
 import android.content.Context
+import com.google.gson.annotations.SerializedName
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.http.*
 import retrofit2.HttpException
 
-data class GuardianRegistration(val id: Long, val userId: Long, val userName: String, val guardianId: Long, val guardianName: String, val status: String, val canViewLocation: Boolean, val canViewStatus: Boolean, val canViewPersonalInfo: Boolean)
-data class BackendFriend(val memberId: Long, val name: String)
-data class GuardianInvitation(val code: String, val expiresAt: String)
-data class GuardianInvitationAcceptance(val code: String)
-data class GuardianRequest(val guardianId: Long)
-data class GuardianPermissions(val canViewLocation: Boolean, val canViewStatus: Boolean, val canViewPersonalInfo: Boolean)
-data class SosResult(val successCount: Int, val failureCount: Int)
-data class FcmTokenBody(val fcmToken: String)
-data class BackendSession(val id: String, val startedAt: String, val selectedRoute: SelectedRouteBody? = null, val channelId: String? = null)
-data class MonitoringChannel(val channelId: String)
-data class RouteCoordinate(val latitude: Double, val longitude: Double)
-internal data class RouteSearchBody(val origin: RouteCoordinate, val destination: RouteCoordinate)
-internal data class ServerRoutes(val candidateCount: Int, val routes: List<ServerRoute>)
+data class GuardianRegistration(
+    @SerializedName("id") val id: Long,
+    @SerializedName("userId") val userId: Long,
+    @SerializedName("userName") val userName: String,
+    @SerializedName("guardianId") val guardianId: Long,
+    @SerializedName("guardianName") val guardianName: String,
+    @SerializedName("status") val status: String,
+    @SerializedName("canViewLocation") val canViewLocation: Boolean,
+    @SerializedName("canViewStatus") val canViewStatus: Boolean,
+    @SerializedName("canViewPersonalInfo") val canViewPersonalInfo: Boolean,
+)
+data class BackendFriend(
+    @SerializedName("memberId") val memberId: Long,
+    @SerializedName("name") val name: String,
+)
+data class GuardianInvitation(
+    @SerializedName("code") val code: String,
+    @SerializedName("expiresAt") val expiresAt: String,
+)
+data class GuardianInvitationAcceptance(@SerializedName("code") val code: String)
+data class GuardianRequest(@SerializedName("guardianId") val guardianId: Long)
+data class GuardianPermissions(
+    @SerializedName("canViewLocation") val canViewLocation: Boolean,
+    @SerializedName("canViewStatus") val canViewStatus: Boolean,
+    @SerializedName("canViewPersonalInfo") val canViewPersonalInfo: Boolean,
+)
+data class SosResult(
+    @SerializedName("successCount") val successCount: Int,
+    @SerializedName("failureCount") val failureCount: Int,
+)
+data class FcmTokenBody(@SerializedName("fcmToken") val fcmToken: String)
+data class BackendSession(
+    @SerializedName("id") val id: String,
+    @SerializedName("startedAt") val startedAt: String,
+    @SerializedName("selectedRoute") val selectedRoute: SelectedRouteBody? = null,
+    @SerializedName("channelId") val channelId: String? = null,
+)
+data class MonitoringChannel(@SerializedName("channelId") val channelId: String)
+data class RouteCoordinate(
+    @SerializedName("latitude") val latitude: Double,
+    @SerializedName("longitude") val longitude: Double,
+)
+internal data class RouteSearchBody(
+    @SerializedName("origin") val origin: RouteCoordinate,
+    @SerializedName("destination") val destination: RouteCoordinate,
+)
+internal data class ServerRoutes(
+    @SerializedName("candidateCount") val candidateCount: Int,
+    @SerializedName("routes") val routes: List<ServerRoute>,
+)
 internal data class ServerRoute(
-    val type: String,
-    val coordinates: List<RouteCoordinate>,
-    val distanceMeters: Double,
-    val durationSeconds: Double,
-    val safetyScore: Double?,
-    val observedFraction: Double,
-    val safetyFactors: Map<String, Int>,
-    val sameAsTypes: List<String>,
+    @SerializedName("type") val type: String,
+    @SerializedName("coordinates") val coordinates: List<RouteCoordinate>,
+    @SerializedName("distanceMeters") val distanceMeters: Double,
+    @SerializedName("durationSeconds") val durationSeconds: Double,
+    @SerializedName("safetyScore") val safetyScore: Double?,
+    @SerializedName("observedFraction") val observedFraction: Double,
+    @SerializedName("safetyFactors") val safetyFactors: Map<String, Int>,
+    @SerializedName("sameAsTypes") val sameAsTypes: List<String>,
 )
 
 internal interface RouteSearchApi {
     @POST("api/routes")
     suspend fun routes(@Header("Authorization") auth: String, @Body body: RouteSearchBody): ServerRoutes
 }
-internal data class ServerFacility(val id: Long, val latitude: Double, val longitude: Double, val facilityType: String)
-internal data class ServerFacilityCluster(val latitude: Double, val longitude: Double, val count: Long)
+internal data class ServerFacility(
+    @SerializedName("id") val id: Long,
+    @SerializedName("latitude") val latitude: Double,
+    @SerializedName("longitude") val longitude: Double,
+    @SerializedName("facilityType") val facilityType: String,
+)
+internal data class ServerFacilityCluster(
+    @SerializedName("latitude") val latitude: Double,
+    @SerializedName("longitude") val longitude: Double,
+    @SerializedName("count") val count: Long,
+)
 internal data class ServerFacilities(
-    val mode: String,
-    val facilities: List<ServerFacility>?,
-    val clusters: List<ServerFacilityCluster>?,
+    @SerializedName("mode") val mode: String,
+    @SerializedName("facilities") val facilities: List<ServerFacility>?,
+    @SerializedName("clusters") val clusters: List<ServerFacilityCluster>?,
 )
 internal interface FacilityApi {
     @GET("api/safety-facilities")
@@ -59,29 +106,63 @@ internal class MapBackend(context: Context) {
     suspend fun facilities(zoom: Int, south: Double, west: Double, north: Double, east: Double) =
         facilities.facilities(zoom, south, west, north, east)
 }
-data class SelectedRouteBody(val type: String, val coordinates: List<RouteCoordinate>, val distanceMeters: Double, val durationSeconds: Double, val safetyScore: Double?, val destinationName: String?)
-data class StartSessionBody(val guardianIds: List<Long>, val selectedRoute: SelectedRouteBody?)
+data class SelectedRouteBody(
+    @SerializedName("type") val type: String,
+    @SerializedName("coordinates") val coordinates: List<RouteCoordinate>,
+    @SerializedName("distanceMeters") val distanceMeters: Double,
+    @SerializedName("durationSeconds") val durationSeconds: Double,
+    @SerializedName("safetyScore") val safetyScore: Double?,
+    @SerializedName("destinationName") val destinationName: String?,
+)
+data class StartSessionBody(
+    @SerializedName("guardianIds") val guardianIds: List<Long>,
+    @SerializedName("selectedRoute") val selectedRoute: SelectedRouteBody?,
+)
 internal fun serverRouteType(value: String): String = when (value) {
     "Safe" -> "SAFEST"
     "Shortest" -> "FASTEST"
     "Recommended" -> "RECOMMENDED"
     else -> throw IllegalArgumentException("경로 유형을 확인해 주세요.")
 }
-data class RiskEventDetail(val id: Long, val userId: Long, val sessionId: String, val eventType: String, val description: String, val status: String, val detectedAt: String)
-data class GuardianPermissionResult(val allowed: Boolean)
-data class RiskEventRequest(
-    val sessionId: String,
-    val eventType: String,
-    val description: String,
-    val detectedAt: String,
-    val eventKey: String? = null,
+data class RiskEventDetail(
+    @SerializedName("id") val id: Long,
+    @SerializedName("userId") val userId: Long,
+    @SerializedName("sessionId") val sessionId: String,
+    @SerializedName("eventType") val eventType: String,
+    @SerializedName("description") val description: String,
+    @SerializedName("status") val status: String,
+    @SerializedName("detectedAt") val detectedAt: String,
 )
-data class RiskEventStatusRequest(val status: String)
-data class RiskEventResult(val id: Long, val sessionId: String, val eventType: String, val description: String, val status: String, val detectedAt: String)
-data class RiskMedia(val id: Long, val eventId: Long, val mediaType: String, val fileName: String?, val uploadedAt: String)
+data class GuardianPermissionResult(@SerializedName("allowed") val allowed: Boolean)
+data class RiskEventRequest(
+    @SerializedName("sessionId") val sessionId: String,
+    @SerializedName("eventType") val eventType: String,
+    @SerializedName("description") val description: String,
+    @SerializedName("detectedAt") val detectedAt: String,
+    @SerializedName("eventKey") val eventKey: String? = null,
+)
+data class RiskEventStatusRequest(@SerializedName("status") val status: String)
+data class RiskEventResult(
+    @SerializedName("id") val id: Long,
+    @SerializedName("sessionId") val sessionId: String,
+    @SerializedName("eventType") val eventType: String,
+    @SerializedName("description") val description: String,
+    @SerializedName("status") val status: String,
+    @SerializedName("detectedAt") val detectedAt: String,
+)
+data class RiskMedia(
+    @SerializedName("id") val id: Long,
+    @SerializedName("eventId") val eventId: Long,
+    @SerializedName("mediaType") val mediaType: String,
+    @SerializedName("fileName") val fileName: String?,
+    @SerializedName("uploadedAt") val uploadedAt: String,
+)
 
-data class VoiceProfileStatus(val registered: Boolean)
-data class DeviationAnswerBody(val questionId: String, val answer: String)
+data class VoiceProfileStatus(@SerializedName("registered") val registered: Boolean)
+data class DeviationAnswerBody(
+    @SerializedName("questionId") val questionId: String,
+    @SerializedName("answer") val answer: String,
+)
 
 interface BackendApi {
     @GET("api/friends") suspend fun friends(@Header("Authorization") auth: String): List<BackendFriend>
@@ -120,7 +201,7 @@ interface BackendApi {
 }
 
 class BackendRepository(context: Context) {
-    private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 15)
+    private val backend = AuthenticatedBackend(context, readTimeoutSeconds = 15, writeTimeoutSeconds = 60)
     private val api: BackendApi by lazy { backend.createApi(BackendApi::class.java) }
     suspend fun answerDeviation(session: String, question: String, answer: String) = backend.request { api.answerDeviation(it, session, DeviationAnswerBody(question, answer)) }
     suspend fun voiceProfile() = backend.request { api.voiceProfile(it) }

@@ -72,18 +72,22 @@ import com.example.safepath_test1.wear.WearSosConfirm
 import com.example.safepath_test1.wear.comm.RouteDeviationStates
 import com.example.safepath_test1.wear.comm.SosRequestActions
 import com.example.safepath_test1.wear.WearMessenger
+import com.example.safepath_test1.wear.ReleaseAuthMethod
 import com.example.safepath_test1.wear.authenticateRelease
 import com.example.safepath_test1.wear.cancelSosNotification
+import com.example.safepath_test1.wear.releaseAuthMethod
 import com.example.safepath_test1.wear.serverRiskStatus
 import com.example.safepath_test1.api.RiskEventDetail
 import com.google.firebase.auth.FirebaseAuth
 import com.example.safepath_test1.api.AccountRepository
 import com.example.safepath_test1.api.accountErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -103,8 +107,18 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     LaunchedEffect(notificationOpenProtection) {
         if (notificationOpenProtection != null) {
             selectedTab = SafePathTab.Guardian.name
-
         }
+    }
+    val notificationOpenFriends by com.example.safepath_test1.api.NotificationNavigation.openFriends.collectAsState()
+    LaunchedEffect(notificationOpenFriends) {
+        if (notificationOpenFriends) {
+            selectedTab = SafePathTab.Friends.name
+            com.example.safepath_test1.api.NotificationNavigation.consumeFriends()
+        }
+    }
+    DisposableEffect(Unit) {
+        WearSosConfirm.setUiAttached(true)
+        onDispose { WearSosConfirm.setUiAttached(false) }
     }
     var currentLocation by remember { mutableStateOf<GeoPoint?>(null) }
     var locationUpdatedAt by remember { mutableStateOf<Long?>(null) }
@@ -132,6 +146,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
     question?.takeIf { it.uid == uid && it.session == sessionId }?.let { notice ->
         var sending by remember(notice) { mutableStateOf(false) }
         var answerError by remember(notice) { mutableStateOf<String?>(null) }
+        var manualAttempted by remember(notice) { mutableStateOf(false) }
         var timeoutAccepted by rememberSaveable(notice.id) { mutableStateOf(false) }
         var timeoutEventId by rememberSaveable(notice.id) { mutableStateOf<Long?>(null) }
         val detectedAt = rememberSaveable(notice.id) {
@@ -139,8 +154,14 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")
             }.format(java.util.Date())
         }
+        LaunchedEffect(notice.id) {
+            if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                notifyRouteDeviationInBackground(context)
+            }
+        }
         fun answer(value: String) {
             if (sending) return
+            if (value == "YES" || value == "NO") manualAttempted = true
             sending = true
             answerError = null
             scope.launch {
@@ -168,7 +189,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     throw error
                 } catch (error: Exception) {
                     val status = (error as? retrofit2.HttpException)?.code()
-                    if (status in listOf(403, 404, 409) && !(value == "TIMEOUT" && timeoutAccepted)) {
+                    if (status in listOf(403, 404, 409)) {
                         deviationQuestion.compareAndSet(notice, null)
                         android.widget.Toast.makeText(context, accountErrorMessage(error), android.widget.Toast.LENGTH_LONG).show()
                     } else {
@@ -180,20 +201,21 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 }
 
                 if (value == "YES") {
-                    sessionRoute = null
-                    while (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid) {
+                    // Keep the existing route visible while fetching the recalculated route.
+                    repeat(3) { attempt ->
+                        if (sessionId != notice.session || FirebaseAuth.getInstance().currentUser?.uid != notice.uid) return@repeat
                         try {
                             val updatedRoute = backendRepository.sessionStatus(notice.session).selectedRoute
-                            if (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid) {
+                            if (sessionId == notice.session && FirebaseAuth.getInstance().currentUser?.uid == notice.uid && updatedRoute != null) {
                                 sessionRoute = updatedRoute
+                                return@repeat
                             }
-                            break
                         } catch (error: CancellationException) { throw error }
                         catch (error: Exception) {
                             Log.w("SafePathMain", "Could not refresh route after deviation response", error)
-                            if ((error as? retrofit2.HttpException)?.code() in listOf(403, 404)) break
-                            delay(3_000)
+                            if ((error as? retrofit2.HttpException)?.code() in listOf(403, 404)) return@repeat
                         }
+                        if (attempt < 2) delay(3_000)
                     }
                 }
             }
@@ -227,11 +249,12 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 delay((remaining - 1) % 1_000 + 1)
             }
             androidx.compose.runtime.snapshotFlow { sending }.first { !it }
-            if (deviationQuestion.value === notice) answer("TIMEOUT")
+            if (deviationQuestion.value === notice && !manualAttempted) answer("TIMEOUT")
         }
         RouteDeviationScreen(
             remainingSeconds = remainingSeconds,
             onRetryTimeout = { answer("TIMEOUT") },
+            onDismissAfterError = { deviationQuestion.compareAndSet(notice, null) },
             sending = sending,
             error = answerError,
             onReroute = { answer("YES") },
@@ -262,12 +285,17 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         val route = sessionRoute ?: return@LaunchedEffect
         val points = org.json.JSONArray()
         route.coordinates.forEach { points.put(org.json.JSONArray().put(it.longitude).put(it.latitude)) }
-        val line = org.json.JSONObject().put("type", "LineString").put("coordinates", points)
-        WearMessenger.sendRouteFound(
-            context, route.type, route.destinationName, route.distanceMeters, line.toString(),
-            route.coordinates.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) },
-            currentLocation,
-        )
+        val line = org.json.JSONObject().put("type", "LineString").put("coordinates", points).toString()
+        val dest = route.coordinates.lastOrNull()?.let { GeoPoint(it.latitude, it.longitude) }
+        while (true) {
+            WearMessenger.sendRouteFound(
+                context, route.type, route.destinationName, route.distanceMeters, line,
+                dest,
+                currentLocation,
+            )
+            // Keep watch status fresh even when the user stays stationary for >10 minutes.
+            delay(3 * 60_000L)
+        }
     }
     val phoneVoice by com.example.safepath_test1.session.phoneVoiceState.collectAsState()
     val activeVoice = phoneVoice?.takeIf { it.uid == uid && it.sessionId == sessionId }
@@ -378,7 +406,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
             val rows = backendRepository.guardians()
             if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
                 com.example.safepath_test1.friends.cacheServerGuardians(context, uid, rows.filter {
-                    it.userId == profile.userId && it.status == "ACCEPTED"
+                    it.userId == profile.userId && it.status == "ACCEPTED" && it.canViewLocation
                 }.map { com.example.safepath_test1.ui.guardian.GuardianItem(it.id.toString(), it.guardianName, "보호자", "") })
             }
         } catch (e: CancellationException) { throw e }
@@ -395,7 +423,9 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 if (e.code() == 404) {
                     JourneyEndAuth.forget(context, uid, saved)
                     sessions.getString("$uid.channel", null)?.let { channel ->
-                        com.example.safepath_test1.session.LocationQueue(context).use { it.clear(uid, channel) }
+                        withContext(Dispatchers.IO) {
+                            com.example.safepath_test1.session.LocationQueue(context).use { it.clear(uid, channel) }
+                        }
                     }
                     sessions.edit().remove(uid).remove("$uid.channel").remove("$uid.phone_voice").remove("$uid.guardians_session").remove("$uid.guardian_names").apply()
                     context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
@@ -461,8 +491,9 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 .background(if (tab == SafePathTab.Home) Color.White else AppBackground)
     ) {
         com.example.safepath_test1.ui.guardian.ActiveGuardianScreen(
-            viewerLocation = currentLocation,
             modifier = if (tab == SafePathTab.Guardian) Modifier.fillMaxSize().padding(bottom = 100.dp) else Modifier.size(0.dp),
+            viewerLocation = currentLocation,
+            visible = tab == SafePathTab.Guardian,
             onBack = { selectedTab = SafePathTab.Friends.name },
         )
         when (tab) {
@@ -508,16 +539,22 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 val session = backendRepository.startSession(selected.map { it.guardianId }, serverRoute)
                                 check(FirebaseAuth.getInstance().currentUser?.uid == user) { "로그인 계정이 변경되었습니다." }
                                 val channel = session.channelId
-                                if (!sessions.edit().putString(user, session.id).putString("$user.channel", channel).putBoolean("$user.phone_voice", phoneVoiceEnabled)
-                                    .putString("$user.guardians_session", session.id)
-                                    .putString("$user.guardian_names", org.json.JSONArray(selected.map { it.guardianName }).toString())
-                                    .commit()) {
+                                val savedToDisk = withContext(Dispatchers.IO) {
+                                    sessions.edit().putString(user, session.id).putString("$user.channel", channel).putBoolean("$user.phone_voice", phoneVoiceEnabled)
+                                        .putString("$user.guardians_session", session.id)
+                                        .putString("$user.guardian_names", org.json.JSONArray(selected.map { it.guardianName }).toString())
+                                        .commit()
+                                }
+                                if (!savedToDisk) {
                                     runCatching { backendRepository.endSession(session.id) }
                                     error("세션을 기기에 저장하지 못했습니다.")
                                 }
                                 sessionId = session.id
                                 sessionRoute = serverRoute
-                                if (!runCatching { JourneyEndAuth.save(context, user, session.id) }.getOrDefault(false)) {
+                                val savedAuth = withContext(Dispatchers.IO) {
+                                    runCatching { JourneyEndAuth.save(context, user, session.id) }.getOrDefault(false)
+                                }
+                                if (!savedAuth) {
                                     android.widget.Toast.makeText(context, "종료 비밀번호 복구 정보를 저장하지 못했습니다. 앱을 닫으면 기기 잠금으로 종료할 수 있습니다.", android.widget.Toast.LENGTH_LONG).show()
                                 }
                                 val sharingStarted = channel != null && isLocationPermissionGranted(context) &&
@@ -550,8 +587,10 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                                 context.stopService(android.content.Intent(context, com.example.safepath_test1.session.JourneyLocationService::class.java))
                                 JourneyEndAuth.forget(context, user, id)
                                 if (channel != null) {
-                                    runCatching { com.example.safepath_test1.session.LocationQueue(context).use { it.clear(user, channel) } }
-                                        .onFailure { Log.w("SafePathMain", "Could not clear ended journey location queue", it) }
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { com.example.safepath_test1.session.LocationQueue(context).use { it.clear(user, channel) } }
+                                            .onFailure { Log.w("SafePathMain", "Could not clear ended journey location queue", it) }
+                                    }
                                 }
                                 android.widget.Toast.makeText(context, "귀가 세션이 종료되었습니다.", android.widget.Toast.LENGTH_LONG).show()
                             } catch (e: CancellationException) { throw e }
@@ -654,7 +693,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     when {
                         sosBlocked -> WearSosConfirm.reportAlreadySent(context, request.requestId)
                         request.action == SosRequestActions.OPEN -> showSosConfirmation = true
-                        else -> sendSos()
+                        WearSosConfirm.claimSendRequest(request.requestId) -> sendSos()
                     }
                 }
                 SosRequestActions.CANCEL -> {
@@ -740,6 +779,24 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
 
         // 워치 위험 확인 질문에서 도움을 요청했을 때(보호자 알림은 위험 확정으로 백엔드가 보낸다).
         // 폰 SOS 완료 창과 같은 모양으로 보여 주고, 본인 확인을 거쳐 해제하면 워치가 길안내 화면으로 돌아간다.
+        var showReleasePinDialog by remember { mutableStateOf(false) }
+        var releasePin by remember { mutableStateOf("") }
+        var releasePinError by remember { mutableStateOf(false) }
+        fun completeWatchRelease() {
+            releasePending = true
+            WearMessenger.sendRelease(context) { sent ->
+                releasePending = false
+                if (sent) {
+                    WatchAlertState.clear()
+                    cancelSosNotification(context)
+                } else {
+                    // Do not permanently wedge SOS if watch is disconnected; clear phone state after notifying.
+                    WatchAlertState.clear()
+                    cancelSosNotification(context)
+                    android.widget.Toast.makeText(context, "워치 연결을 확인하지 못해 휴대폰 알림만 먼저 해제했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         val alertAt = watchAlertAt
         if (alertAt != null && hiddenAlertAt != alertAt) {
             AlertDialog(
@@ -750,22 +807,18 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     Button(
                         enabled = !releasePending,
                         onClick = {
-                            val activity = context as? android.app.Activity
+                            val activity = context.findMainActivity()
                             if (activity == null) {
                                 android.widget.Toast.makeText(context, "해제할 수 없습니다. 앱을 다시 열어 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+                            } else if (releaseAuthMethod(activity) == ReleaseAuthMethod.PIN) {
+                                releasePin = ""
+                                releasePinError = false
+                                showReleasePinDialog = true
                             } else {
                                 releasePending = true
                                 authenticateRelease(activity) { confirmed ->
                                     if (confirmed) {
-                                        WearMessenger.sendRelease(context) { sent ->
-                                            releasePending = false
-                                            if (sent) {
-                                                WatchAlertState.clear()
-                                                cancelSosNotification(context)
-                                            } else {
-                                                android.widget.Toast.makeText(context, "워치에 해제 신호를 보내지 못했습니다. 다시 시도해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
+                                        completeWatchRelease()
                                     } else {
                                         releasePending = false
                                         android.widget.Toast.makeText(context, "본인 확인에 실패해 해제하지 않았습니다.", android.widget.Toast.LENGTH_SHORT).show()
@@ -776,6 +829,39 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                     ) {
                         Text("확인 및 화면 해제")
                     }
+                },
+            )
+        }
+        if (showReleasePinDialog) {
+            AlertDialog(
+                onDismissRequest = { showReleasePinDialog = false },
+                title = { Text("본인 확인") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = releasePin,
+                            onValueChange = { releasePin = it.filter(Char::isDigit).take(4); releasePinError = false },
+                            label = { Text("종료 비밀번호 4자리") },
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                            isError = releasePinError,
+                        )
+                        if (releasePinError) Text("비밀번호가 일치하지 않습니다.", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = !releasePending && releasePin.length == 4, onClick = {
+                        if (JourneyEndAuth.verifyEndPin(releasePin)) {
+                            showReleasePinDialog = false
+                            releasePin = ""
+                            completeWatchRelease()
+                        } else {
+                            releasePinError = true
+                        }
+                    }) { Text("확인") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showReleasePinDialog = false }) { Text("취소") }
                 },
             )
         }
@@ -815,4 +901,36 @@ private fun isLocationPermissionGranted(context: android.content.Context): Boole
         PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+}
+
+private tailrec fun android.content.Context.findMainActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findMainActivity()
+    else -> null
+}
+
+private fun notifyRouteDeviationInBackground(context: android.content.Context) {
+    if (android.os.Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) return
+    val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+    val intent = android.content.Intent(context, InternalNotificationActivity::class.java)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    val pending = android.app.PendingIntent.getActivity(
+        context,
+        4305,
+        intent,
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+    )
+    manager.notify(
+        4305,
+        androidx.core.app.NotificationCompat.Builder(context, "safepath_alerts")
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("경로에서 벗어났어요")
+            .setContentText("15초 안에 응답하지 않으면 보호자에게 알림이 전송됩니다.")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .build(),
+    )
 }

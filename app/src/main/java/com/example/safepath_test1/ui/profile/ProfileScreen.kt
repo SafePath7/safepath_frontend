@@ -70,7 +70,7 @@ fun ProfileScreen(
         text = {
             when (dialog) {
                 "name" -> OutlinedTextField(editedName, profileViewModel::editName, label = { Text("이름") }, singleLine = true, enabled = !busy)
-                else -> Text("서버의 회원정보를 삭제하고 로그아웃합니다. Google/Firebase 계정과 Firestore 친구 정보는 삭제되지 않습니다. 계속하시겠습니까?")
+                else -> Text("SafePath 서버의 회원정보와 보호자·음성 정보를 삭제하고 로그아웃합니다. Google/Firebase 계정은 삭제되지 않습니다. 계속하시겠습니까?")
             }
         },
         confirmButton = {
