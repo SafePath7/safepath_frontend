@@ -100,8 +100,12 @@ internal object WearAiUploader {
                 return
             }
             val eventId = result.eventId
+            // event_status는 AI 서버의 값이다. created(새로 만듦)나 grouped(대기 중 이벤트에 묶음)면 답을 기다리는
+            // 이벤트다. 백엔드 위험 이벤트의 상태(PENDING)와는 다른 값이라, 그것과 비교하면 질문이 나가지 않는다.
             val isPendingDanger = result.isDanger != false &&
-                (result.eventStatus == null || result.eventStatus == "PENDING")
+                (result.eventStatus == null ||
+                    result.eventStatus == "created" ||
+                    result.eventStatus == "grouped")
             if (eventId != null && isPendingDanger && tracker.shouldAsk(sessionId, eventId)) {
                 val riskType = result.riskType ?: "UNKNOWN"
                 WearMessenger.sendRiskCheck(context, eventId.toString(), riskType)
