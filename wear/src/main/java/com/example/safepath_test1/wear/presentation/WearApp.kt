@@ -20,9 +20,10 @@ import com.example.safepath_test1.wear.state.RouteDeviationPrompt
  *
  * 상태는 [WearAppState], 버튼과 타이머의 동작은 [WearAppActions], 센서·마이크·통신·타이머는 효과 함수(*Effect),
  * 화면은 MainScreen과 SafetyScreens의 화면들이 맡는다. 여기서는 그것들을 이어 붙인다.
+ * 효과 함수는 화면 코드와 떼어 놓은 부작용이고, 화면이 사라지면 각자 스스로 정리된다.
  */
 @Composable
-fun WearApp() {
+internal fun WearApp() {
     val context = LocalContext.current
     val state = rememberWearAppState()
     val actions = rememberWearAppActions(context, state)

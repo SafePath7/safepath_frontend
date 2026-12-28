@@ -18,7 +18,7 @@ private const val TAG = "WatchVoiceSender"
  * `capturedAt` 덕분에 DataItem 내용이 매번 달라져 같은 내용으로 무시되지 않는다.
  * 압축은 화면이 멈추지 않도록 별도 스레드 하나에서 순서대로 한다.
  */
-object WatchVoiceSender {
+internal object WatchVoiceSender {
     private val executor = Executors.newSingleThreadExecutor()
     private var encoder: VoiceAacEncoder? = null
     private var encoderUnavailable = false

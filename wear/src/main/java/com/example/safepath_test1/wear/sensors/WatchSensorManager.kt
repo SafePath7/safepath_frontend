@@ -24,7 +24,7 @@ private const val SAMPLING_PERIOD_US = 10_000
 /**
  * 워치에 내장된 가속도계와 자이로스코프를 읽는다.
  *
- * 사용법(WearEffects.kt의 SensorEffect 참고): DisposableEffect에서 두 센서 수집을 시작하고 onDispose에서
+ * 사용법(SensorEffect 참고): DisposableEffect에서 두 센서 수집을 시작하고 onDispose에서
  * stopCollection()을 불러 화면이 사라지면 멈추게 한 뒤, [motionBatches]를 collect해서 1초 묶음을 전달한다.
  *
  * 샘플은 센서 콜백 안에서 바로 [MotionBatcher]에 넣어 묶는다. 최신 값 하나만 들고 있는 StateFlow로 넘기면

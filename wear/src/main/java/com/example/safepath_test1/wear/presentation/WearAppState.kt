@@ -18,15 +18,15 @@ import com.example.safepath_test1.wear.state.CHECK_IN_COUNTDOWN_MS
 import com.example.safepath_test1.wear.state.ROUTE_DEVIATION_COUNTDOWN_MS
 import com.example.safepath_test1.wear.state.RouteDeviationPrompt
 import com.example.safepath_test1.wear.state.RouteMapState
-import com.example.safepath_test1.wear.state.isRouteDeviationOpen
 import com.example.safepath_test1.wear.state.RouteStatus
+import com.example.safepath_test1.wear.state.isRouteDeviationOpen
 import com.example.safepath_test1.wear.state.isStatusStale
 import com.example.safepath_test1.wear.state.statusOrStale
 
 /**
  * 워치 화면이 읽는 상태를 한 곳에 모은 것. 폰에서 받은 길안내 상태·경로·지도, 위험 감지 흐름(AlertState), 해제 신호가 들어 있고,
  * 값이 바뀌는 길은 아래 함수들뿐이다. 센서 전송, 마이크, 통신처럼 부작용이 있는 일은 여기서 하지 않고
- * WearEffects.kt의 효과 함수와 WearApp이 한다. 그래서 화면 없이 단위 테스트할 수 있다.
+ * 효과 함수(*Effect)와 [WearAppActions]가 한다. 그래서 화면 없이 단위 테스트할 수 있다.
  */
 @Stable
 internal class WearAppState {
