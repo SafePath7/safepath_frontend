@@ -36,14 +36,14 @@ private const val MAX_CONSECUTIVE_FAILURES = 3
 private const val RETRY_DELAY_MS = 500L
 
 /**
- * 길안내 중에 워치 마이크로 원본 PCM 소리를 짧은 조각으로 녹음한다(시작과 정지는 WearEffects.kt의 VoiceCaptureEffect가 한다).
+ * 길안내 중에 워치 마이크로 원본 PCM 소리를 짧은 조각으로 녹음한다(시작과 정지는 VoiceCaptureEffect가 한다).
  * 음성 인식은 여기서 하지 않는다. 원본 바이트를 그대로 내보내면 WatchVoiceSender가 AAC로 압축해서
  * WatchMotionSender가 센서 값을 보내는 것과 같은 방식으로 폰에 전달한다.
  *
  * 녹음 도중 AudioRecord가 오류를 내면(마이크를 다른 앱이 가져갔을 때 등) 잠깐 뒤에 다시 열어 이어서 녹음한다.
  * 계속 실패하면 포기하고 로그만 남긴다.
  */
-class WatchVoiceRecorder(private val context: Context) {
+internal class WatchVoiceRecorder(private val context: Context) {
 
     private val _audioChunks = MutableSharedFlow<ByteArray>(extraBufferCapacity = 4)
     val audioChunks: SharedFlow<ByteArray> = _audioChunks.asSharedFlow()

@@ -274,8 +274,8 @@ internal fun shouldReleaseAlert(releaseSignalAt: Long, alertRequestedAt: Long): 
     releaseSignalAt > 0L && releaseSignalAt >= alertRequestedAt - RELEASE_CLOCK_SKEW_MS
 
 /**
- * 질문 시각이 [requestedAt]인 위험 확인 질문을 지금([now]) 띄워도 되는지. 시각이 없거나 [RISK_CHECK_MAX_AGE_MS]보다 오래됐으면 띄우지 않는다.
- * 폰 시계가 조금 빨라 질문 시각이 미래여도 띄운다.
+ * 질문 시각이 [requestedAt]인 위험 확인 질문을 지금([now]) 띄워도 되는지. 시각이 없거나 [RISK_CHECK_MAX_AGE_MS]보다
+ * 오래됐으면 띄우지 않는다. 폰 시계가 조금 빨라 질문 시각이 미래여도 띄운다.
  */
 internal fun isRiskCheckFresh(requestedAt: Long, now: Long): Boolean =
     requestedAt > 0L && now - requestedAt <= RISK_CHECK_MAX_AGE_MS

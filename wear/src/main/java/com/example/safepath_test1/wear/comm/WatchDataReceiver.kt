@@ -16,7 +16,8 @@ import kotlinx.coroutines.launch
 private const val TAG = "WatchDataReceiver"
 
 /**
- * 폰이 Data Layer로 보낸 값(길안내 상태, 지도 이미지, 위험상황 해제 신호, SOS 답장, 위험 확인 질문)을 받아 콜백으로 넘긴다.
+ * 폰이 Data Layer로 보낸 값(길안내 상태, 지도 이미지, 위험상황 해제 신호, SOS 답장, 위험 확인 질문, SOS 확인 창,
+ * 경로 이탈 질문)을 받아 콜백으로 넘긴다.
  *
  * 콜백은 DataClient가 부르는 스레드(메인)에서 불린다. 지도 이미지는 [scope]에서 내려받아 디코딩한 뒤
  * 그 스코프의 스레드로 돌아와 [onMapImage]를 부른다. 화면이 사라질 때 [stop]을 부른다.
@@ -30,10 +31,10 @@ private const val TAG = "WatchDataReceiver"
  *   (워치가 쓴 RISK_ANSWER의 eventId가 같음)은 넘기지 않는다. 오래된 질문을 거르는 것은 AlertState가 한다.
  * - SOS 확인 창은 리스너로 온 것을 쓰고, 이미 있는 값은 아직 열려 있는 최근 창(OPEN)일 때만 넘긴다.
  *   그 밖의 이미 있는 값은 SOS 버튼을 막을지만 쓰도록 SYNC로 바꿔 넘긴다.
+ *   앱이 꺼져 있을 때 폰이 연 창은 WatchSosConfirmListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
  * - 경로 이탈 질문은 리스너로 온 것을 쓰고, 이미 있는 값은 마감 전의 열린 질문이면서 워치가 아직 답하지 않은
  *   질문(워치가 쓴 ROUTE_DEVIATION_ANSWER의 questionId가 다름)일 때만 넘긴다.
  *   앱이 꺼져 있을 때 온 질문은 WatchRouteDeviationListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
- *   앱이 꺼져 있을 때 폰이 연 창은 WatchSosConfirmListenerService가 앱을 열고, 여기서 이미 있는 값으로 읽힌다.
  */
 internal class WatchDataReceiver(
     private val context: Context,

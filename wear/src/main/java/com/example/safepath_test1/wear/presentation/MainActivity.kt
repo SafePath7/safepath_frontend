@@ -9,8 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.example.safepath_test1.wear.launch.WatchAppVisibility
 
 class MainActivity : ComponentActivity() {
-    // POST_NOTIFICATIONS: Android 13+에서는 실행 중 권한이라, WatchLaunchListenerService의 대체 알림
-    // (폰 → 워치 자동 실행)이 실제로 뜨게 하려면 필요하다.
+    // POST_NOTIFICATIONS: Android 13+에서는 실행 중 권한이라, WatchAppOpener의 대체 알림
+    // (앱을 바로 띄우지 못할 때의 "눌러서 열기")이 실제로 뜨게 하려면 필요하다.
     // RECORD_AUDIO: 길안내 중 WatchVoiceRecorder가 마이크로 녹음하는 데 필요하다.
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         setContent { WearApp() }
     }
 
-    // 화면이 보이는 동안에는 WatchRiskCheckListenerService가 앱을 다시 열지 않는다(WatchAppVisibility 참고).
+    // 화면이 보이는 동안에는 launch 패키지의 리스너 서비스들이 앱을 다시 열지 않는다(WatchAppVisibility 참고).
     override fun onStart() {
         super.onStart()
         WatchAppVisibility.isVisible = true

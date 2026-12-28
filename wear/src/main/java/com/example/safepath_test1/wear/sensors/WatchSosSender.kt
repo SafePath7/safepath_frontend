@@ -20,7 +20,7 @@ private const val TAG = "WatchSosSender"
  * 도착은 폰의 답장(SOS_ACK)으로 안다. [triggeredAt]은 위험상황 화면의 요청 시각과 같은 값을 넘겨야
  * 답장이 어느 SOS의 것인지 맞출 수 있다.
  */
-object WatchSosSender {
+internal object WatchSosSender {
 
     fun send(context: Context, triggeredAt: Long) {
         DataLayerSender.putUrgent(
