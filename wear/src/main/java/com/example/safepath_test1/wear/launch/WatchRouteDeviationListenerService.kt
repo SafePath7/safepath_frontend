@@ -1,13 +1,11 @@
 package com.example.safepath_test1.wear.launch
 
 import android.app.NotificationManager
-import android.content.Intent
 import android.util.Log
 import com.example.safepath_test1.wear.comm.DataLayerPaths
 import com.example.safepath_test1.wear.comm.RouteDeviationStates
 import com.example.safepath_test1.wear.comm.toRouteDeviationCheck
 import com.example.safepath_test1.wear.state.isRouteDeviationOpen
-import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.WearableListenerService
@@ -22,12 +20,9 @@ private const val TAG = "WatchRouteDeviationListener"
 class WatchRouteDeviationListenerService : WearableListenerService() {
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
-        for (event in dataEvents) {
-            if (event.type != DataEvent.TYPE_CHANGED) continue
-            if (event.dataItem.uri.path != DataLayerPaths.ROUTE_DEVIATION_CHECK) continue
-
-            val check = DataMapItem.fromDataItem(event.dataItem).dataMap.toRouteDeviationCheck()
-            if (check.state != RouteDeviationStates.OPEN) continue
+        dataEvents.forEachChanged(DataLayerPaths.ROUTE_DEVIATION_CHECK) { item ->
+            val check = DataMapItem.fromDataItem(item).dataMap.toRouteDeviationCheck()
+            if (check.state != RouteDeviationStates.OPEN) return@forEachChanged
             val visible = WatchAppVisibility.isVisible
             val open = isRouteDeviationOpen(check.deadlineAt, System.currentTimeMillis())
             Log.i(
@@ -35,16 +30,9 @@ class WatchRouteDeviationListenerService : WearableListenerService() {
                 "Route deviation check received questionId=${check.questionId} " +
                     "visible=$visible open=$open",
             )
-            if (visible || !open) continue
+            if (visible || !open) return@forEachChanged
 
-            WatchAppOpener.open(
-                context = this,
-                intentFlags =
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                notice = ROUTE_DEVIATION_NOTICE,
-            )
+            WatchAppOpener.bringToFront(this, ROUTE_DEVIATION_NOTICE)
         }
     }
 }

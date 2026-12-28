@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.util.Log
 import com.example.safepath_test1.wear.comm.DataLayerPaths
-import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.WearableListenerService
 
@@ -17,10 +16,7 @@ private const val TAG = "WatchLaunchListener"
 class WatchLaunchListenerService : WearableListenerService() {
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
-        for (event in dataEvents) {
-            if (event.type != DataEvent.TYPE_CHANGED) continue
-            if (event.dataItem.uri.path != DataLayerPaths.LAUNCH_WATCH) continue
-
+        dataEvents.forEachChanged(DataLayerPaths.LAUNCH_WATCH) {
             Log.i(TAG, "Launch request received from phone")
             WatchAppOpener.open(
                 context = this,
