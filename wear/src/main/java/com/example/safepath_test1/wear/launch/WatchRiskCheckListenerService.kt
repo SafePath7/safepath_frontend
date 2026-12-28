@@ -1,12 +1,10 @@
 package com.example.safepath_test1.wear.launch
 
 import android.app.NotificationManager
-import android.content.Intent
 import android.util.Log
 import com.example.safepath_test1.wear.comm.DataLayerPaths
 import com.example.safepath_test1.wear.comm.toRiskCheck
 import com.example.safepath_test1.wear.state.isRiskCheckFresh
-import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.WearableListenerService
@@ -27,27 +25,17 @@ private const val TAG = "WatchRiskCheckListener"
 class WatchRiskCheckListenerService : WearableListenerService() {
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
-        for (event in dataEvents) {
-            if (event.type != DataEvent.TYPE_CHANGED) continue
-            if (event.dataItem.uri.path != DataLayerPaths.RISK_CHECK) continue
-
-            val check = DataMapItem.fromDataItem(event.dataItem).dataMap.toRiskCheck()
+        dataEvents.forEachChanged(DataLayerPaths.RISK_CHECK) { item ->
+            val check = DataMapItem.fromDataItem(item).dataMap.toRiskCheck()
             val visible = WatchAppVisibility.isVisible
             val fresh = isRiskCheckFresh(check.requestedAt, System.currentTimeMillis())
             Log.i(
                 TAG,
                 "Risk check received eventId=${check.eventId} visible=$visible fresh=$fresh",
             )
-            if (visible || !fresh) continue
+            if (visible || !fresh) return@forEachChanged
 
-            WatchAppOpener.open(
-                context = this,
-                intentFlags =
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                notice = RISK_CHECK_NOTICE,
-            )
+            WatchAppOpener.bringToFront(this, RISK_CHECK_NOTICE)
         }
     }
 }

@@ -35,6 +35,22 @@ internal object WatchAppOpener {
         showFallbackNotification(context, intentFlags, notice)
     }
 
+    /**
+     * 폰의 질문(위험 확인, SOS 확인, 경로 이탈)이 와서 앱을 앞으로 가져온다.
+     * 화면이 뒤에 살아 있으면 새로 만들지 않고 앞으로만 가져온다(SINGLE_TOP). 그 화면은 이미 질문을 받아 두었고,
+     * CLEAR_TOP만 쓰면 화면이 새로 만들어져 지금 상태(위험상황 등)를 잃을 수 있다.
+     */
+    fun bringToFront(context: Context, notice: OpenAppNotice) {
+        open(
+            context = context,
+            intentFlags =
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            notice = notice,
+        )
+    }
+
     private fun mainActivityIntent(context: Context, intentFlags: Int): Intent =
         Intent(context, MainActivity::class.java).apply { flags = intentFlags }
 
