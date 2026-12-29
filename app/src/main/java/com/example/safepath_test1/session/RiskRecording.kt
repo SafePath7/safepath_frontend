@@ -28,17 +28,21 @@ internal fun noteConfirmedRecordingEvent(context: Context, uid: String, sessionI
 
 internal suspend fun monitorRiskRecording(context: Context, uid: String, sessionId: String) {
     val repository = BackendRepository(context)
+    val pendingTracker = PendingRiskTracker()
     try {
         while (isCurrentRecordingSession(context, uid, sessionId)) {
             try {
                 val beforeRequest = recording.value
-                val confirmed = repository.riskEvents(sessionId = sessionId).filter {
+                val events = repository.riskEvents(sessionId = sessionId)
+                val confirmed = events.filter {
                     it.sessionId == sessionId && it.status == "CONFIRMED"
                 }
                 if (!isCurrentRecordingSession(context, uid, sessionId)) break
                 val previous = confirmedRecordingEvent(context, uid, sessionId)
                 val event = confirmed.firstOrNull { it.id == previous } ?: confirmed.maxByOrNull { it.id }
                 recording.compareAndSet(beforeRequest, event?.let { RiskRecording(uid, sessionId, it.id) })
+                // 오래 답이 없는 위험 이벤트는 여기서 확정한다(RiskEventTimeout.kt).
+                confirmTimedOutRiskEvents(context, repository, uid, sessionId, events, pendingTracker)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

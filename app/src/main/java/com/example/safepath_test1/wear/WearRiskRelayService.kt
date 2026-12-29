@@ -2,6 +2,7 @@ package com.example.safepath_test1.wear
 
 import android.util.Log
 import com.example.safepath_test1.api.BackendRepository
+import com.example.safepath_test1.session.updateRiskEventIfPending
 import com.example.safepath_test1.wear.comm.DataLayerPaths
 import com.example.safepath_test1.wear.comm.RiskAnswerKeys
 import com.example.safepath_test1.wear.comm.RiskAnswers
@@ -40,17 +41,16 @@ class WearRiskRelayService : WearableListenerService() {
                 for (waitMs in retryDelays) {
                     if (waitMs > 0L) delay(waitMs)
                     try {
-                        val riskEvent = repo.riskEvent(id)
-                        if (riskEvent.sessionId == session && riskEvent.status == "PENDING" &&
-                            FirebaseAuth.getInstance().currentUser?.uid == uid
-                        ) {
-                            val updated = repo.updateRiskEventStatus(id, status)
-                            if (updated.status == "CONFIRMED") {
-                                com.example.safepath_test1.session.noteConfirmedRecordingEvent(appContext, uid, session, id)
-                            }
+                        // PENDING이고 지금 세션의 이벤트일 때만 바꾼다(무응답 처리와 같은 함수).
+                        val result =
+                            updateRiskEventIfPending(appContext, repo, uid, session, id, status)
+                        if (result.applied) {
                             Log.i(TAG, "Risk answer delivered eventId=$id status=$status")
                         } else {
-                            Log.i(TAG, "Risk answer skipped eventId=$id serverStatus=${riskEvent.status}")
+                            Log.i(
+                                TAG,
+                                "Risk answer skipped eventId=$id serverStatus=${result.serverStatus}",
+                            )
                         }
                         break
                     } catch (e: CancellationException) {
