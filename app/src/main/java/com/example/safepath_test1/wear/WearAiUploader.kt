@@ -7,6 +7,7 @@ import com.example.safepath_test1.api.AiAnalyzeRequest
 import com.example.safepath_test1.api.AiLocation
 import com.example.safepath_test1.api.AiRepository
 import com.example.safepath_test1.session.WatchDetectionSettings
+import com.example.safepath_test1.session.confirmedRecordingEvent
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -107,8 +108,13 @@ internal object WearAiUploader {
                     result.eventStatus == "created" ||
                     result.eventStatus == "grouped")
             if (eventId != null && isPendingDanger && tracker.shouldAsk(sessionId, eventId)) {
-                val riskType = result.riskType ?: "UNKNOWN"
-                WearMessenger.sendRiskCheck(context, eventId.toString(), riskType)
+                // 이미 위험으로 확정된 세션이면 보호자에게 알림이 간 상태다. 해제될 때까지 다시 묻지 않는다.
+                if (confirmedRecordingEvent(context, uid, sessionId) != null) {
+                    Log.i(TAG, "Risk check not sent eventId=$eventId, session already confirmed")
+                } else {
+                    val riskType = result.riskType ?: "UNKNOWN"
+                    WearMessenger.sendRiskCheck(context, eventId.toString(), riskType)
+                }
             }
         } catch (e: CancellationException) {
             throw e
