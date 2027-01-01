@@ -26,6 +26,11 @@ internal fun noteConfirmedRecordingEvent(context: Context, uid: String, sessionI
     }
 }
 
+/** 위험이 해제된 [eventId]를 지운다. 다음 조회를 기다리지 않고 바로 새 위험을 물을 수 있게 한다. */
+internal fun clearConfirmedRecordingEvent(uid: String, sessionId: String, eventId: Long) {
+    recording.compareAndSet(RiskRecording(uid, sessionId, eventId), null)
+}
+
 internal suspend fun monitorRiskRecording(context: Context, uid: String, sessionId: String) {
     val repository = BackendRepository(context)
     val pendingTracker = PendingRiskTracker()

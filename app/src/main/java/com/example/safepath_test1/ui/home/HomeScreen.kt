@@ -131,6 +131,9 @@ fun HomeScreen(
     onDestinationChanged: (PlaceSelection) -> Unit,
     onSwap: () -> Unit,
     modifier: Modifier = Modifier,
+    riskReleaseEnabled: Boolean = true,
+    /** 위험 상황을 해제하는 버튼의 동작. 해제할 위험이 없으면 null이고 버튼을 보이지 않는다. */
+    onReleaseRisk: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -748,6 +751,16 @@ fun HomeScreen(
                         },
                         fontWeight = FontWeight.Bold,
                     )
+                    if (onReleaseRisk != null) {
+                        Button(
+                            onClick = onReleaseRisk,
+                            enabled = riskReleaseEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) { Text(if (riskReleaseEnabled) "위험 해제" else "해제하는 중…") }
+                    }
                     Text("위치 공유 상태는 알림에서 확인하세요", color = TextMuted, style = MaterialTheme.typography.bodySmall)
                     Text(locationUpdatedAt?.let {
                         "마지막 위치 갱신 " + java.text.SimpleDateFormat("M월 d일 a h:mm:ss", java.util.Locale.KOREA).format(java.util.Date(it))
