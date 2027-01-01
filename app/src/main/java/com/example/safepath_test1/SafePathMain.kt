@@ -52,7 +52,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.safepath_test1.session.JourneyEndAuth
 import com.example.safepath_test1.session.deviationQuestion
+import com.example.safepath_test1.session.dismissEarlierRiskEventsWithRetry
 import com.example.safepath_test1.session.noteConfirmedRecordingEvent
+import com.example.safepath_test1.session.releaseConfirmedRisk
+import com.example.safepath_test1.session.updateRiskEventIfPending
 import com.example.safepath_test1.model.GeoPoint
 import com.example.safepath_test1.model.PlaceSelection
 import com.example.safepath_test1.ui.SafePathTab
@@ -342,21 +345,32 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         fun answer(answer: String) {
             val status = serverRiskStatus(answer) ?: return
             if (submitting) return
+            val activeUid = uid ?: return
+            val activeSession = sessionId ?: return
+            val answeredAt = System.currentTimeMillis()
             submitting = true
             answerError = null
             scope.launch {
                 try {
-                    val event = backendRepository.riskEvent(voiceEventId)
-                    if (event.sessionId != sessionId || FirebaseAuth.getInstance().currentUser?.uid != uid) return@launch
-                    val updatedStatus = if (event.status == "PENDING") {
-                        backendRepository.updateRiskEventStatus(voiceEventId, status).status
-                    } else {
-                        event.status
-                    }
+                    val updatedStatus = updateRiskEventIfPending(
+                        context,
+                        backendRepository,
+                        activeUid,
+                        activeSession,
+                        voiceEventId,
+                        status,
+                        reopenDismissed = answer == "HELP",
+                    ).serverStatus
+                    if (sessionId != activeSession || FirebaseAuth.getInstance().currentUser?.uid != activeUid) return@launch
                     answeredStatuses = answeredStatuses + (voiceEventId to updatedStatus)
-                    if (updatedStatus == "CONFIRMED") {
-                        noteConfirmedRecordingEvent(context, FirebaseAuth.getInstance().currentUser?.uid ?: return@launch, event.sessionId, voiceEventId)
-                        riskRefresh++
+                    if (updatedStatus == "CONFIRMED") riskRefresh++
+                    // "괜찮아요"는 그때까지의 상황에 대한 답이다. 이 질문에 가려 답하지 못한 이전 이벤트도 닫는다.
+                    if (status == "DISMISSED" && updatedStatus == "DISMISSED") {
+                        scope.launch {
+                            dismissEarlierRiskEventsWithRetry(
+                                context, backendRepository, activeUid, activeSession, answeredAt,
+                            )
+                        }
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -447,8 +461,9 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         }
     }
     var showSosConfirmation by rememberSaveable { mutableStateOf(false) }
+    var showReleaseConfirmation by remember { mutableStateOf(false) }
     LaunchedEffect(sosBlocked) {
-        if (sosBlocked) showSosConfirmation = false
+        if (sosBlocked) showSosConfirmation = false else showReleaseConfirmation = false
     }
     var hasLocationPermission by remember { mutableStateOf(isLocationPermissionGranted(context)) }
     LaunchedEffect(permissionRevision) {
@@ -608,6 +623,8 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                         destination = previousOrigin
                     },
                     modifier = Modifier.fillMaxSize(),
+                    riskReleaseEnabled = !releasePending,
+                    onReleaseRisk = if (sosBlocked) ({ showReleaseConfirmation = true }) else null,
                 )
             SafePathTab.Friends -> FriendsScreen(
                 modifier = Modifier.navigationBarsPadding().padding(bottom = 88.dp),
@@ -751,8 +768,11 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
 
         if (sentSos) {
             AlertDialog(onDismissRequest = {}, title = { Text("SOS 요청 완료") },
-                text = { Text(sosResultMessage) },
-                confirmButton = { TextButton(onClick = { sentSos = false }) { Text("확인 및 화면 해제") } })
+                text = {
+                    // SOS를 보낸 직후에 무심코 눌러 위험이 해제되지 않도록, 귀가 중에는 창만 닫고 해제는 따로 받는다.
+                    Text(if (journeyActive) "$sosResultMessage\n상황이 끝나면 홈 화면에서 '위험 해제'를 눌러 주세요." else sosResultMessage)
+                },
+                confirmButton = { TextButton(onClick = { sentSos = false }) { Text("확인") } })
         }
         if (showSosConfirmation && !sosBlocked) {
             AlertDialog(
@@ -782,8 +802,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
         var showReleasePinDialog by remember { mutableStateOf(false) }
         var releasePin by remember { mutableStateOf("") }
         var releasePinError by remember { mutableStateOf(false) }
-        fun completeWatchRelease() {
-            releasePending = true
+        fun releaseWatch() {
             WearMessenger.sendRelease(context) { sent ->
                 releasePending = false
                 if (sent) {
@@ -797,6 +816,77 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 }
             }
         }
+        // 본인 확인을 마친 뒤 부른다. 서버의 위험을 먼저 해제하고, 성공했을 때만 폰과 워치 화면을 해제한다.
+        fun completeRelease() {
+            releasePending = true
+            val activeUid = uid
+            val activeSession = sessionId
+            if (activeUid == null || activeSession == null) {
+                releaseWatch()
+                return
+            }
+            val releasedAt = System.currentTimeMillis()
+            scope.launch {
+                try {
+                    val changed = releaseConfirmedRisk(
+                        context, backendRepository, activeUid, activeSession, releasedAt,
+                    )
+                    if (sessionId == activeSession && FirebaseAuth.getInstance().currentUser?.uid == activeUid) {
+                        answeredStatuses = answeredStatuses + changed
+                        riskRefresh++
+                    }
+                    releaseWatch()
+                } catch (error: CancellationException) {
+                    releasePending = false
+                    throw error
+                } catch (error: Exception) {
+                    releasePending = false
+                    Log.w("SafePathMain", "Could not release confirmed risk", error)
+                    android.widget.Toast.makeText(context, "위험을 해제하지 못했습니다. 연결을 확인하고 다시 시도해 주세요.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        fun requestRelease() {
+            if (releasePending) return
+            val activity = context.findMainActivity()
+            if (activity == null) {
+                android.widget.Toast.makeText(context, "해제할 수 없습니다. 앱을 다시 열어 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+            } else if (releaseAuthMethod(activity) == ReleaseAuthMethod.PIN) {
+                releasePin = ""
+                releasePinError = false
+                showReleasePinDialog = true
+            } else {
+                releasePending = true
+                authenticateRelease(activity) { confirmed ->
+                    if (confirmed) {
+                        completeRelease()
+                    } else {
+                        releasePending = false
+                        android.widget.Toast.makeText(context, "본인 확인에 실패해 해제하지 않았습니다.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        // 70초 무응답으로 확정되면 해제 창이 따로 뜨지 않으므로, 홈 화면의 "위험 해제" 버튼으로 해제한다.
+        if (showReleaseConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showReleaseConfirmation = false },
+                title = { Text("위험 상황이 끝났나요?") },
+                text = { Text("본인 확인 후 위험 상태를 해제합니다. 이후 새로운 위험이 감지되면 다시 확인합니다.") },
+                confirmButton = {
+                    TextButton(
+                        enabled = !releasePending,
+                        onClick = {
+                            showReleaseConfirmation = false
+                            requestRelease()
+                        },
+                    ) { Text("위험 해제") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showReleaseConfirmation = false }) { Text("취소") }
+                },
+            )
+        }
         val alertAt = watchAlertAt
         if (alertAt != null && hiddenAlertAt != alertAt) {
             AlertDialog(
@@ -806,26 +896,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                 confirmButton = {
                     Button(
                         enabled = !releasePending,
-                        onClick = {
-                            val activity = context.findMainActivity()
-                            if (activity == null) {
-                                android.widget.Toast.makeText(context, "해제할 수 없습니다. 앱을 다시 열어 주세요.", android.widget.Toast.LENGTH_SHORT).show()
-                            } else if (releaseAuthMethod(activity) == ReleaseAuthMethod.PIN) {
-                                releasePin = ""
-                                releasePinError = false
-                                showReleasePinDialog = true
-                            } else {
-                                releasePending = true
-                                authenticateRelease(activity) { confirmed ->
-                                    if (confirmed) {
-                                        completeWatchRelease()
-                                    } else {
-                                        releasePending = false
-                                        android.widget.Toast.makeText(context, "본인 확인에 실패해 해제하지 않았습니다.", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        },
+                        onClick = { requestRelease() },
                     ) {
                         Text("확인 및 화면 해제")
                     }
@@ -854,7 +925,7 @@ internal fun SafePathMain(onLogout: () -> Unit, permissionRevision: Int) {
                         if (JourneyEndAuth.verifyEndPin(releasePin)) {
                             showReleasePinDialog = false
                             releasePin = ""
-                            completeWatchRelease()
+                            completeRelease()
                         } else {
                             releasePinError = true
                         }
